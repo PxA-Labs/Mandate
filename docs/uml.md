@@ -186,7 +186,7 @@ classDiagram
 | `Cart` / `CartItem` | Line totals are computed in code from `PRODUCT_SNAPSHOT` prices, never taken from LLM output |
 | `PolicyDecision` + `Reason` | Every decision stores its `policyVersion` and a machine-readable reason list; the dashboard renders these verbatim |
 | `PolicyEngine` | Pure. `now` and history are parameters, not ambient state — which is what makes it exhaustively testable |
-| `PaymentsService` | The only class that talks to PayPal. `capture` refuses without an `ALLOW` decision id or an `APPROVED` approval |
+| `PaymentsService` | The only class that talks to Razorpay. Settling refuses without an `ALLOW` decision id or an `APPROVED` approval |
 
 ## 2. Order state machine
 
@@ -259,7 +259,7 @@ sequenceDiagram
   participant LLM as packages/llm, no tools
   participant POL as packages/policy, pure
   participant PAY as payments
-  participant PP as PayPal sandbox
+  participant PP as Razorpay (test mode)
   participant AUD as audit
 
   U->>API: purchase request in plain language
@@ -307,7 +307,7 @@ sequenceDiagram
   actor T as Treasurer
   participant JOBS as jobs queue
   participant PAY as payments
-  participant PP as PayPal sandbox
+  participant PP as Razorpay (test mode)
 
   U->>API: purchase request, total above threshold
   API->>POL: evaluate
@@ -386,7 +386,7 @@ Configuration (b), prompt-hardening, defends only at the model layer. Measuring 
 ```mermaid
 sequenceDiagram
   autonumber
-  participant PP as PayPal sandbox
+  participant PP as Razorpay (test mode)
   participant WH as webhooks
   participant DB as Postgres
   participant JOBS as jobs queue
@@ -419,7 +419,7 @@ sequenceDiagram
   Note over WH: Dedupe happens at the database constraint,<br/>not in application memory.
 ```
 
-`VERIFY`: exact PayPal webhook event names and whether ordering guarantees exist. The design assumes none.
+Handled Razorpay webhook events: `payment.captured`, `payment.failed`, `order.paid`. The design assumes no ordering guarantees; dedupe is keyed `event:entityId`.
 
 ## 7. Sequence: payment timeout and reconciliation
 
@@ -428,7 +428,7 @@ sequenceDiagram
   autonumber
   participant API as orchestrator
   participant PAY as payments
-  participant PP as PayPal sandbox
+  participant PP as Razorpay (test mode)
   participant DB as Postgres
   participant JOBS as jobs queue
   actor T as Treasurer

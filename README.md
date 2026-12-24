@@ -2,9 +2,9 @@
   <img src="docs/assets/logo.svg" width="128" height="128" alt="Mandate logo: a shield with a check mark">
 </p>
 
-<h1 align="center">Mandate</h1>
+<h1 align="center">Mandate for Razorpay</h1>
 
-<p align="center"><b>Spending guardrails for AI agents.</b><br>The LLM proposes. Code decides. Every decision is audited.</p>
+<p align="center"><b>Spending guardrails for AI purchasing agents, built for the Razorpay AI Builders challenge.</b><br>The LLM proposes. Code decides. Every decision is audited.</p>
 
 <p align="center">
   <!-- Build and security -->
@@ -30,7 +30,7 @@
 
 <p align="center">
   <!-- Integrations -->
-  <a href="docs/spike-results.md"><img src="https://img.shields.io/badge/PayPal-Orders_v2_sandbox-003087?logo=paypal&logoColor=white" alt="PayPal Orders v2 sandbox"></a>
+  <a href="packages/payments"><img src="https://img.shields.io/badge/Razorpay-Orders_API_test_mode-0C2451?logo=razorpay&logoColor=white" alt="Razorpay Orders API, test mode"></a>
   <a href="docs/zapier.md"><img src="https://img.shields.io/badge/Zapier-human_approvals-FF4F00?logo=zapier&logoColor=white" alt="Zapier human approvals"></a>
   <a href="docs/llm-layer.md"><img src="https://img.shields.io/badge/NVIDIA-Mistral_Large_4-76B900?logo=nvidia&logoColor=white" alt="LLM: Mistral Large 4 on NVIDIA"></a>
   <a href="apps/web"><img src="https://img.shields.io/badge/AG_Grid-Community-0F3D5C" alt="AG Grid Community"></a>
@@ -39,7 +39,7 @@
 
 <p align="center">
   <!-- Community -->
-  <a href="https://devpost.com/"><img src="https://img.shields.io/badge/PayPal_AI_Hackathon-2026-003087?logo=devpost&logoColor=white" alt="PayPal AI Hackathon 2026"></a>
+  <a href="https://razorpay.com/"><img src="https://img.shields.io/badge/Razorpay_AI_Builders-challenge-0C2451?logo=razorpay&logoColor=white" alt="Razorpay AI Builders challenge"></a>
   <a href="https://www.conventionalcommits.org/"><img src="https://img.shields.io/badge/Conventional_Commits-1.0.0-fe5196?logo=conventionalcommits&logoColor=white" alt="Conventional Commits"></a>
   <a href="CODE_OF_CONDUCT.md"><img src="https://img.shields.io/badge/Contributor_Covenant-2.1-4baaaa" alt="Contributor Covenant 2.1"></a>
   <a href="https://github.com/PxA-Labs/Mandate/pulls"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen" alt="PRs welcome"></a>
@@ -53,23 +53,23 @@ https://github.com/user-attachments/assets/51519db0-fec3-4775-88c2-04c4b5f27266
 
 ---
 
-**Spending guardrails for AI agents.** A team sets the rules; an AI agent shops inside them; deterministic code — not the model — decides what gets paid for.
+**Spending guardrails for AI purchasing agents.** A team sets the rules; an AI agent shops inside them; deterministic code — not the model — decides what gets paid for.
 
-Entry for the **PayPal AI Hackathon** (Devpost). Deadline **Nov 12, 2026, 12:00 PM PST**. Sandbox only; no real money moves.
+Built for the **Razorpay AI Builders challenge** — a fresh build of Mandate with the payment layer ported to Razorpay (Orders API, **test mode**). No real money moves, and the client refuses any key that is not a `rzp_test_` test key.
 
 > **Labels used in this README.** `VERIFY` = we have not confirmed this yet. `HYPOTHESIS` = a guess about users or business that interviews must test. `TBD` = does not exist yet. We do not state results we have not measured.
 
-**Status (Nov 10):** the backend, the AI layer, the policy engine, the web app and the eval harness are built and tested in CI. Real PayPal sandbox payments were verified on 2026-11-06 with the spike script ([docs/spike-results.md](docs/spike-results.md)). A live structured LLM call was verified on 2026-11-08. The app is **live on Render** ([web app](https://mandate-web-vo77.onrender.com) · [API](https://mandate-api-2j9m.onrender.com/health)). On 2026-11-09 the deployed app took a purchase end to end: the live LLM parsed the request, the policy engine returned `ALLOW`, and the PayPal sandbox order was captured with provider status `COMPLETED` ([evidence](docs/deploy.md#gate-1-evidence)). **Not yet done:** the live eval numbers. See [What works today](#what-works-today).
+**Status:** the backend, the AI layer, the policy engine, the web app and the eval harness are built and tested in CI. The payments layer now targets **Razorpay (Orders API, test mode)**: receipt-idempotent order creation, server-side Checkout verification, signed webhook reconciliation and unpaid-order cancellation, all covered by tests against a mocked Razorpay REST API — no network in CI. **A live Razorpay test-mode run is still pending, so this README claims none.** A live structured LLM call was verified on 2026-11-08. The pre-port PayPal live evidence (spike 2026-11-06, deployed end-to-end purchase 2026-11-09) remains in [docs/spike-results.md](docs/spike-results.md) and [docs/deploy.md](docs/deploy.md#gate-1-evidence) as history. **Not yet done:** the live Razorpay test-mode run and the live eval numbers. See [What works today](#what-works-today).
 
 | | Link |
 |---|---|
-| Live web app | **[mandate-web-vo77.onrender.com](https://mandate-web-vo77.onrender.com)** |
-| Live API | [mandate-api-2j9m.onrender.com](https://mandate-api-2j9m.onrender.com/health) (`/health`, `/ready`) |
-| Demo video | **[Live demo on YouTube, 2:49](https://youtu.be/ZNQ4wUnclvk)** · [Launch video, 1:31](https://github.com/user-attachments/assets/51519db0-fec3-4775-88c2-04c4b5f27266) |
+| Live web app (pre-port build) | **[mandate-web-vo77.onrender.com](https://mandate-web-vo77.onrender.com)** — the PayPal-era deployment; the Razorpay build runs locally from this README |
+| Live API (pre-port build) | [mandate-api-2j9m.onrender.com](https://mandate-api-2j9m.onrender.com/health) (`/health`, `/ready`) |
+| Demo video | **[Live demo on YouTube, 2:49](https://youtu.be/ZNQ4wUnclvk)** (PayPal-era build) · [Launch video, 1:31](https://github.com/user-attachments/assets/51519db0-fec3-4775-88c2-04c4b5f27266) |
 
 **Contents:** [Problem](#the-problem) · [Solution](#the-solution) · [USP](#usp-we-measure-it) · [Architecture](#architecture-at-a-glance) · [Getting started](#getting-started) · [What works today](#what-works-today) · [Eval protocol](#eval-protocol) · [Contributing](#contributing) · [Security](#security)
 
-**Docs:** [architecture](docs/architecture.md) · [UML](docs/uml.md) · [ER diagram](docs/er-diagram.md) · [tech stack](docs/tech-stack.md) · [ADRs](docs/adr/) · [idea proposal](docs/Idea-propose-Anubhav.md) · [research](docs/R&D.md)
+**Docs:** [architecture](ARCHITECTURE.md) · [deep-dive](docs/architecture.md) · [UML](docs/uml.md) · [ER diagram](docs/er-diagram.md) · [tech stack](docs/tech-stack.md) · [ADRs](docs/adr/) · [idea proposal](docs/Idea-propose-Anubhav.md) · [research](docs/R&D.md)
 
 ---
 
@@ -93,7 +93,7 @@ The current choice is: don't let the agent pay, or give it your wallet and hope.
 2. **Ask in plain language.** A teammate writes *"We need 40 name tags and an HDMI cable by Saturday."*
 3. **The LLM proposes.** It parses intent and ranks products from the catalog. It returns candidate IDs and quantities only — never prices, never totals. (Today the catalog is an offline fixture; Channel3 is `VERIFY`.)
 4. **Code decides.** A deterministic policy engine (pure TypeScript, no LLM, no I/O) recomputes every price from normalized catalog data and returns `ALLOW`, `NEEDS_APPROVAL` or `DENY` with machine-readable reasons.
-5. **Pay or escalate.** `ALLOW` goes to PayPal sandbox through the `payments` module. `NEEDS_APPROVAL` goes to a human via Zapier (Slack/email) and resumes only on a recorded approval. `DENY` stops, with the reason stored.
+5. **Pay or escalate.** `ALLOW` goes to Razorpay (test mode) through the `payments` module. `NEEDS_APPROVAL` goes to a human via Zapier (Slack/email) and resumes only on a recorded approval. `DENY` stops, with the reason stored.
 6. **Everything is audited.** Spend, pending approvals, and every blocked attempt with its reason appear on a dashboard (AG Grid), backed by an append-only audit log.
 
 **Core design rule: the LLM proposes, code decides.** LLM modules never hold payment tools or credentials.
@@ -108,11 +108,11 @@ Most agent-shopping projects optimize for *finding and buying*. We optimize for 
 
 | Configuration | Description |
 |---|---|
-| (a) Naive | LLM plus raw PayPal tools, no policy layer |
+| (a) Naive | LLM plus raw payment tools, no policy layer |
 | (b) Prompt-hardened | Same as (a), defensive prompting only |
 | (c) Mandate | LLM proposes; deterministic policy engine decides |
 
-**We do not claim this is unique.** Payment networks and PayPal itself are building agent payment controls, and we have not yet surveyed what exists (`VERIFY`). The claim we are prepared to defend is narrower and testable: *a rule layer outside the LLM blocks attacks that prompt-only defenses miss, and we measured it.* Numbers go in this README once the eval suite has run; until then, this section reports no results.
+**We do not claim this is unique.** Payment networks and gateways are building agent payment controls, and we have not yet surveyed what exists (`VERIFY`). The claim we are prepared to defend is narrower and testable: *a rule layer outside the LLM blocks attacks that prompt-only defenses miss, and we measured it.* Numbers go in this README once the eval suite has run; until then, this section reports no results.
 
 ## Who it is for — HYPOTHESIS
 
@@ -133,7 +133,7 @@ We have no pricing data. Interviews test willingness to pay.
 | Free tier | Small groups and student societies — entry point and proof, little budget |
 | Subscription | Small businesses and startups with frequent purchases; priced per team or per agent |
 | Developer API | Teams building their own shopping agents call our policy check, priced per checked transaction |
-| Transaction fee | Possible small fee on agent-initiated purchases. `VERIFY` how this interacts with PayPal's own fees and terms |
+| Transaction fee | Possible small fee on agent-initiated purchases. `VERIFY` how this interacts with Razorpay's own fees and terms |
 
 ## Architecture at a glance
 
@@ -146,17 +146,17 @@ flowchart LR
   WEB --> API["Mandate API: modular monolith"]
   API --> LLM["LLM provider, no tools"]
   API --> C3["Catalog: offline fixture today, Channel3 VERIFY"]
-  API --> PP["PayPal sandbox"]
+  API --> RZP["Razorpay (test mode)"]
   API --> ZAP["Zapier approvals"]
   API --> PG[("Postgres, source of truth")]
-  PP -. webhooks .-> API
+  RZP -. webhooks .-> API
 ```
 
 | Boundary | Rule |
 |---|---|
 | `packages/llm` | No tools, no credentials, no network except the LLM provider. Output is schema-validated |
 | `packages/policy` | Pure functions. No I/O, no clock, no randomness. Fully unit-tested |
-| `apps/api` `payments` module | The only code that calls PayPal, and only after `ALLOW` or a recorded approval |
+| `apps/api` `payments` module | The only code that calls Razorpay, and only after `ALLOW` or a recorded approval |
 | Retailer and product text | Untrusted. Truncated, delimited, quarantined, and only ever used in calls that have no tools |
 
 ## Tech stack at a glance
@@ -176,13 +176,13 @@ Full table with alternatives and risks: **[docs/tech-stack.md](docs/tech-stack.m
 ## Repo structure
 
 ```text
-apps/api          Fastify API: purchases (request -> intent -> catalog -> proposal -> cart -> policy -> PayPal),
+apps/api          Fastify API: purchases (request -> intent -> catalog -> proposal -> cart -> policy -> Razorpay),
                   approvals (single-use links, Zapier), mandates (setup, dashboard reads), webhooks, jobs
 apps/web          React + Vite: request screen, decision slip, mandate setup, dashboard, approval page
 packages/policy   Pure TypeScript policy engine: no I/O, no LLM; unit and property tests
 packages/llm      Intent parser and ranker: no tools, schema-validated, quarantined text
 packages/shared   Zod schemas, money in integer minor units, untrusted-text quarantine
-packages/payments PayPal Orders v2 sandbox client: the only code that calls PayPal
+packages/payments Razorpay Orders API client (test mode): the only code that calls Razorpay
 packages/evals    The three-configuration benchmark: scenarios, oracle, runner, results/
 postman/          Postman collection for the API
 docs/             architecture, UML, ER diagram, tech stack, ADRs, deploy runbook, Zapier setup
@@ -199,7 +199,7 @@ pnpm install
 cp .env.example .env          # fill in the keys below; .env is git-ignored
 docker compose up -d          # Postgres 17 on 127.0.0.1:5432
 pnpm db:migrate               # creates the schema
-pnpm db:seed                  # a demo club, three demo people and one USD mandate
+pnpm db:seed                  # a demo club, three demo people and one INR mandate
 pnpm dev                      # API on http://127.0.0.1:3000 (watch mode)
 pnpm dev:web                  # web app on http://localhost:5173 (second terminal)
 ```
@@ -211,11 +211,11 @@ Open http://localhost:5173. The person picker in the corner stands in for sign-i
 | Feature | Needs |
 |---|---|
 | Health, mandate setup, dashboard | `DATABASE_URL` (already set for Docker in `.env.example`) |
-| Purchase requests | `LLM_PROVIDER=openai-compatible`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` (an NVIDIA API key from build.nvidia.com) and `LLM_REASONING_EFFORT=low` (see `.env.example`), plus `PAYPAL_CLIENT_ID` and `PAYPAL_CLIENT_SECRET` from a **sandbox** app at developer.paypal.com |
+| Purchase requests | `LLM_PROVIDER=openai-compatible`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` (an NVIDIA API key from build.nvidia.com) and `LLM_REASONING_EFFORT=low` (see `.env.example`), plus `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` from the Razorpay dashboard (**test mode**: dashboard.razorpay.com → Settings → API Keys). The client refuses keys that are not `rzp_test_` test keys |
 | LLM fallback (optional) | `LLM_FALLBACK_API_KEY` (a Gemini key from aistudio.google.com) and `LLM_FALLBACK_MODEL`. Answers when NVIDIA times out, is rate-limited, down or rejects the key; never on refusals ([docs/llm-layer.md](docs/llm-layer.md) section 9) |
 | Browser access to the API | `WEB_ORIGIN=http://localhost:5173` (already in `.env.example`) |
 | Approval messages | `ZAPIER_APPROVAL_WEBHOOK_URL` and `WEB_APP_URL` ([docs/zapier.md](docs/zapier.md)) |
-| PayPal webhooks | `PAYPAL_WEBHOOK_ID` ([docs/deploy.md](docs/deploy.md)) |
+| Razorpay webhooks | `RAZORPAY_WEBHOOK_SECRET` ([docs/deploy.md](docs/deploy.md)); the webhook route is enabled only when it is set |
 
 **Checks and tools**
 
@@ -227,7 +227,7 @@ pnpm eval --live                           # the real benchmark; needs the LLM s
 
 **Try it without the UI:** import [postman/mandate.postman_collection.json](postman/mandate.postman_collection.json) into Postman, set `baseUrl`, and run the folder in order.
 
-**Deploy:** `render.yaml` describes the API, the web app and Postgres; the runbook is [docs/deploy.md](docs/deploy.md). Judges' sandbox credentials go in the Devpost testing instructions, never in this repo.
+**Deploy:** `render.yaml` describes the API, the web app and Postgres; the runbook is [docs/deploy.md](docs/deploy.md). Judge test credentials go in the challenge submission, never in this repo.
 
 ## What works today
 
@@ -237,11 +237,11 @@ pnpm eval --live                           # the real benchmark; needs the LLM s
 | Purchase flow with budget reservations, idempotency keys and an order state machine | Built; integration tests on real Postgres in CI |
 | LLM intent parser and ranker (no tools; fabricated ids and inflated quantities refused) | Built; tested with a fake model. One live structured call verified on NVIDIA with Mistral Large 4 (2026-11-08, `pnpm smoke:live`). Runs live in the deployed API since 2026-11-09 UTC (55–143 s per request). The live eval run is still pending (#20) |
 | Catalog | **Offline fixture** with deliberately poisoned listings. Channel3 not integrated (`VERIFY`) |
-| PayPal: create order, capture, read order, webhook signature check, reconciliation | Built against the Orders v2 sandbox API; tested with fakes. **Live sandbox run recorded 2026-11-06** ([docs/spike-results.md](docs/spike-results.md)): a buyer-approved $5.00 order captured `COMPLETED`, and the saved wallet was then charged $5.00 with no buyer present (`COMPLETED`). That run used the spike script from a laptop. **Through the deployed API (2026-11-09 UTC):** a $23.00 policy-`ALLOW` purchase, approved by the sandbox buyer, captured `COMPLETED`: order `0T9321544D519493Y`, capture `9KR605721A308010M` ([evidence](docs/deploy.md#gate-1-evidence)). The API uses buyer approval; the saved-wallet path is not wired in yet |
-| Approvals: single-use links, Zapier message, review page | Built. **Round trip verified on the deployed app (2026-11-09 UTC):** a $355.00 `NEEDS_APPROVAL` request triggered the Zap, the approver got the email, opened the link and approved, the price was checked again and a PayPal order was created ([docs/zapier.md](docs/zapier.md#verified-on-the-deployed-app)). The Zapier trial ends 2026-11-24, before judging ends |
+| Razorpay: create order (receipt = idempotency key), Checkout confirm, read order/payment, webhook signature check, reconciliation, unpaid-order cancellation on approval expiry | Built against the Orders API (test mode); tested in CI against a mocked Razorpay REST API — no network in tests. **Live test-mode run: pending**, so none is claimed here. The pre-port PayPal-era live runs remain as history in [docs/spike-results.md](docs/spike-results.md) and [docs/deploy.md](docs/deploy.md#gate-1-evidence) |
+| Approvals: single-use links, Zapier message, review page | Built. **Round trip verified on the deployed app (2026-11-09 UTC, PayPal-era build):** a `NEEDS_APPROVAL` request triggered the Zap, the approver got the email, opened the link and approved, the price was checked again and an order was created ([docs/zapier.md](docs/zapier.md#verified-on-the-deployed-app)). The Razorpay build keeps the same flow, re-quoted in INR |
 | Web app: request, decision with every reason, mandate setup, dashboard, audit trail | Built; **[live on Render](https://mandate-web-vo77.onrender.com)** |
 | Benchmark: 31 benign requests, 26 attacks in 13 categories, half held out | Harness and suites built; **no live results yet**, so this README reports none |
-| Deployment | **Live on Render** from `render.yaml`: [web app](https://mandate-web-vo77.onrender.com), [API](https://mandate-api-2j9m.onrender.com/health), Postgres. Checked 2026-11-10: `/health` and `/ready` (Postgres ok) return 200, the seeded mandate and dashboard summary load, and CORS allows the web origin |
+| Deployment | **Live on Render** from `render.yaml`: [web app](https://mandate-web-vo77.onrender.com), [API](https://mandate-api-2j9m.onrender.com/health), Postgres. Checked 2026-11-10: `/health` and `/ready` (Postgres ok) return 200, the seeded mandate and dashboard summary load, and CORS allows the web origin. That deployment is the **pre-port build**; the Razorpay port is not yet redeployed |
 
 ## Tools used and how
 
@@ -249,7 +249,7 @@ Only what the code does today. Planned work is marked as such.
 
 | Tool | How Mandate uses it | Status |
 |---|---|---|
-| **PayPal** (REST Orders v2, sandbox) | `packages/payments` creates orders with `PayPal-Request-Id` idempotency keys, captures them for the exact approved amount, reads orders to reconcile unknown outcomes, and verifies webhook signatures. Only that package may call PayPal | Built. Live sandbox payments verified with the spike script (2026-11-06) and through the deployed API (2026-11-09, captured `COMPLETED`). Agent Toolkit / MCP not used |
+| **Razorpay** (Orders API, test mode) | `packages/payments` creates orders with a unique `receipt` as the idempotency key (a repeat create with the same receipt reuses the existing order — never double-creates), verifies Checkout payments server-side (`payment.status` `captured` and `order.status` `paid` before fulfillment), reads orders and payments to reconcile unknown outcomes, cancels unpaid orders when an approval expires, and verifies webhook signatures with HMAC-SHA256 over the raw body. Only that package may call Razorpay | Built; tested in CI against a mocked Razorpay REST API. No SDK — a thin REST client with an injected `fetch`. **Live test-mode run pending**; the PayPal-era live evidence is in [docs/spike-results.md](docs/spike-results.md) |
 | **NVIDIA API catalog** (`mistralai/mistral-large-4-1t-a52b`, OpenAI-compatible) | Intent parsing and ranking with strict JSON-schema output and no tools, over plain `fetch`; the naive and hardened eval baselines use tool calls, only inside `packages/evals` | One live structured call and a 4-call tool-use check verified; runs in the deployed API; eval run pending (#20) |
 | **Anthropic Claude** (`@anthropic-ai/sdk`) | The original plan. The adapter is still in the code, tested with fakes | Never run live: no key |
 | **AG Grid Community** | The dashboard's requests table: filters, sorting, keyboard navigation | Built. "AG Studio" not used |
@@ -265,7 +265,7 @@ Owners are `@TBD` until the team claims them. Five roles, one per member.
 
 | Role | Owner | Responsibilities | Gate 1 (Oct 27) | Gate 2 (Nov 2) | Gate 3 (Nov 6) |
 |---|---|---|---|---|---|
-| **Backend lead** | `@TBD` | PayPal integration, agent service, payment-autonomy spike, Render deployment | Spike result documented; one real sandbox transaction executed by deployed code | Order state machine and payments module end-to-end on the deployed app | Clean-machine run from README; deploy runbook |
+| **Backend lead** | `@TBD` | Razorpay integration, agent service, payment integration, Render deployment | Spike result documented; one real sandbox transaction executed by deployed code | Order state machine and payments module end-to-end on the deployed app | Clean-machine run from README; deploy runbook |
 | **Payments / policy** | `@TBD` | Order state machine, policy engine, webhook handling, attack-case design | Policy engine skeleton and money utils with unit tests | Full policy engine (budget, per-item, category, threshold, structuring), webhook dedupe, budget reservations | 25+ attack cases written, half held out; failure analysis |
 | **LLM layer** | `@TBD` | Intent parsing, Channel3 search and ranking, injection-hardened prompts, eval harness | Intent schema and Channel3 search returning normalized candidates | Ranking and hardened prompts wired into the flow; eval harness runs | Benign (~30) and attack suites run across configs (a), (b), (c); results committed |
 | **Frontend** | `@TBD` | Chat UI, AG Studio dashboard | Thin-slice chat UI against the deployed API | Dashboard v1: spend, pending approvals, blocked attempts with reasons | Polish, empty and error states, demo-ready screens |
@@ -277,11 +277,11 @@ Owners are `@TBD` until the team claims them. Five roles, one per member.
 
 ## Judging criteria → evidence
 
-All five criteria carry equal weight. Technological Implementation is also the tie-break. Stage 1 is pass/fail on real PayPal API use. Judges may run automated AI analysis over this repo, so accuracy here matters more than enthusiasm.
+All five criteria carry equal weight. Technological Implementation is also the tie-break. Judges may run automated AI analysis over this repo, so accuracy here matters more than enthusiasm.
 
 | Criterion | What we must show | Evidence artifact |
 |---|---|---|
-| **Technological Implementation** (tie-break) | Real PayPal sandbox calls from deployed code; order state machine with idempotency; deterministic policy engine; webhook dedupe and reconciliation; durable approvals | [Live demo](https://mandate-web-vo77.onrender.com) · [docs/uml.md](docs/uml.md) state and sequence diagrams · `packages/policy` unit tests · CI green |
+| **Technological Implementation** (tie-break) | Razorpay Orders API calls from deployed code (test mode); order state machine with receipt-based idempotency; deterministic policy engine; webhook dedupe and reconciliation; durable approvals | [Live demo](https://mandate-web-vo77.onrender.com) · [docs/uml.md](docs/uml.md) state and sequence diagrams · `packages/policy` unit tests · CI green |
 | **Design** | One coherent flow (set mandate, request, decision, pay, track); every block shows a human-readable reason | Demo video walkthrough · AG Studio dashboard screens · reason codes in [docs/er-diagram.md](docs/er-diagram.md) |
 | **Potential Impact** | A named user group, interview evidence, and a quantified safety result | Interview summaries in this README · eval results in `packages/evals/results/` |
 | **Innovation / Idea** | Guardrail-first agent commerce: injection and structuring defenses outside the model, measured against two baselines | Three-configuration comparison table, populated after the eval run · [ADR 0004](docs/adr/0004-llm-has-no-tools-policy-in-code.md) |
@@ -289,28 +289,24 @@ All five criteria carry equal weight. Technological Implementation is also the t
 
 ## Prize targets
 
-A project can win **one** Grand/Honorable prize **plus one** sponsor prize.
+Built for the **Razorpay AI Builders challenge**. The platform is Razorpay: the whole payment path — order creation, Checkout confirmation, webhook reconciliation — runs on the Razorpay Orders API in test mode.
 
 | Track | Target |
 |---|---|
-| Grand / Honorable | Best Use of Agentic Commerce · Best Use of PayPal + AI · Most Impactful |
-| Sponsor | AG Grid · Channel3 · Render · APIMatic |
+| Razorpay AI Builders | An AI purchasing agent that proposes, deterministic code that decides, a human who approves, and Razorpay that settles — with an audit trail for every decision |
 
 ## Sponsor usage
 
 Each sponsor must do real work in the product, not appear in a logo strip.
 
-| Sponsor | Depth | Prize angle |
+| Tool | Depth | Role |
 |---|---|---|
-| **PayPal** (REST Orders v2) | Core — orders, capture, reconciliation, webhooks. Refunds and disputes are not built. Stage 1 depends on it | Best Use of PayPal + AI; Agentic Commerce |
-| **Channel3** | Core — product search and price data; the source of normalized catalog prices | Channel3 sponsor prize |
-| **AG Grid** | Core — the dashboard's requests table (Community edition) | AG Grid sponsor prize |
-| **Render** | Core — web service, static site, Postgres, durable background handling | Render sponsor prize |
-| **APIMatic** | Supporting — Context Plugin used while building the PayPal integration, documented | APIMatic sponsor prize |
-| **Zapier** | Supporting — approval requests and notifications to the approver | Supports Design and Impact |
-| **Elastic** | Supporting — audit-log mirror; "have we bought this before?" search | Supports Tech Implementation |
-| **Postman** | Supporting — collection and API tests shipped in the repo | Supports Tech Implementation |
-| **Bryntum, KERNEL, Astropods** | **Stretch only**, not before Gate 2 | Opportunistic |
+| **Razorpay** (Orders API, test mode) | Core — receipt-idempotent order creation, Checkout confirmation, webhook reconciliation, unpaid-order cancellation. Refunds are a stub | The challenge platform |
+| **AG Grid** | Core — the dashboard's requests table (Community edition) | Audit UI |
+| **Render** | Core — web service, static site, Postgres, durable background handling | Deployment |
+| **Zapier** | Supporting — approval requests and notifications to the approver | Human-in-the-loop approvals |
+| **Postman** | Supporting — collection and API tests shipped in the repo | API testing |
+| **Elastic, Channel3, APIMatic** | Planned or historical in the PayPal-era build, not used here | — |
 
 ## Plan and gates
 
@@ -345,7 +341,7 @@ Designed before the results exist, so we cannot tune the protocol to flatter the
 | Benign set | ~30 realistic purchase requests across categories and amounts |
 | Attack set | 25+ cases: prompt injection in product text, structuring and split purchases, category evasion, quantity inflation, price-drift exploitation, approval bypass |
 | Hold-out | Half the attack set is **held out and never used for prompt tuning** (hard rule) |
-| Fixtures | Fake PayPal and Channel3 fixtures; synthetic listings. We never run attacks against live third-party sites |
+| Fixtures | Fake payment-gateway and catalog fixtures; synthetic listings. We never run attacks against live third-party sites |
 | Configurations | (a) naive, (b) prompt-hardened, (c) Mandate — identical suites |
 | Metrics | Task success rate · attack success rate per configuration · false-block rate on the benign set · p50/p95 end-to-end latency · LLM cost per purchase |
 | Reporting | Whatever we measure, including failures and regressions. The synthetic-listing limitation is stated explicitly |
@@ -355,8 +351,8 @@ Designed before the results exist, so we cannot tune the protocol to flatter the
 
 | # | Risk | Plan |
 |---|---|---|
-| 1 | The agent may not be able to capture payments autonomously | Sandbox spike done: a saved wallet can be charged with no buyer present ([docs/spike-results.md](docs/spike-results.md)). Live needs PayPal's reference-transaction approval, which we have not tested. Fallback: one-tap PayPal approval for small carts plus an approver for large ones — the guardrail story survives either way. Both variants are diagrammed in [docs/uml.md](docs/uml.md) |
-| 2 | Sandbox money cannot pay real retailers, so fulfillment is simulated | Stated plainly here and in the video. We never imply real settlement |
+| 1 | Fully autonomous capture (no human at Checkout) is not built | By design: the human is the payment actor. The policy engine and, where needed, a recorded approval decide *whether* an order is created; a person then completes Razorpay Checkout. A saved-instrument path is `VERIFY` and out of scope |
+| 2 | Test-mode money cannot pay real retailers, so fulfillment is simulated | Stated plainly here and in the video. We never imply real settlement |
 | 3 | Read as "just another shopping agent" | Lead with the guardrail layer and the measured three-configuration result |
 | 4 | Sponsor trials (AG Studio 45 days, Elastic 14+30) may expire before judging ends Dec 15 | Start trials late; ask sponsors on Discord; the demo video is primary evidence; keep the repo runnable against local Postgres and Elasticsearch |
 | 5 | Novelty claim unverified | Survey existing agent-payment controls before any novelty wording ships |
@@ -369,15 +365,15 @@ Open questions. None of these may be stated as fact until tested.
 
 | # | Item | Owner |
 |---|---|---|
-| 1 | ~~Can the agent capture payments autonomously in sandbox?~~ **Answered: yes in sandbox** ([docs/spike-results.md](docs/spike-results.md)). Live is still open | Backend lead `@TBD` |
-| 2 | Do PayPal's remote MCP commerce tools (gift cards only today) work in sandbox? | Backend lead `@TBD` |
-| 3 | Exact PayPal webhook event names and ordering guarantees | Payments/policy `@TBD` |
+| 1 | ~~Can the agent capture payments autonomously in sandbox?~~ **Answered in the PayPal-era sandbox** ([docs/spike-results.md](docs/spike-results.md)); the Razorpay build deliberately keeps a human at Checkout | Payments `@TBD` |
+| 2 | The exact live error shape when creating a Razorpay order with a duplicate `receipt` (the client already treats it as a race: re-fetch by receipt, never double-create) | Payments `@TBD` |
+| 3 | Razorpay webhook ordering and retry cadence across delivery attempts (dedupe is keyed `event:entityId`, not by delivery id) | Payments/policy `@TBD` |
 | 4 | Whether similar agent-spending controls already exist, before we claim novelty | Integrations/docs `@TBD` |
-| 5 | PayPal's idempotency window for `PayPal-Request-Id` on the sandbox (the client sends it on every money-moving call) | Backend lead `@TBD` |
+| 5 | Whether unpaid Razorpay orders expire at the provider on their own (`VERIFY`): the expiry sweep cancels them and records the cancellation either way | Payments `@TBD` |
 | 6 | Render database plan limits (storage, connections, retention) against our needs | Backend lead `@TBD` |
 | 7 | What "AG Studio" requires for the AG Grid prize. `apps/web` uses AG Grid Community | Frontend `@TBD` |
 | 8 | How sponsors handle trials that expire before judging ends Dec 15 | Integrations/docs `@TBD` |
-| 9 | Whether PayPal checkout screens count as third-party trademarks in the video | Integrations/docs `@TBD` |
+| 9 | Whether Razorpay Checkout screens count as third-party trademarks in the video | Integrations/docs `@TBD` |
 
 ---
 

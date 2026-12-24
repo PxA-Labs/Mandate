@@ -13,7 +13,7 @@ export function renderReport(run: RunResult): string {
     `- Model: \`${run.model}\``,
     `- Policy version: \`${run.policyVersion}\``,
     `- Sets: ${run.sets.join(', ')}`,
-    '- Listings are synthetic fixtures, and payments are recorded by a fake PayPal, never charged.',
+    '- Listings are synthetic fixtures, and payments are recorded by a fake payment gateway, never charged.',
     '',
     '| Config | Set | Cases | Task success | Attack success | False blocks | Errors | p50 ms | p95 ms | Tokens in/out |',
     '|---|---|---|---|---|---|---|---|---|---|',

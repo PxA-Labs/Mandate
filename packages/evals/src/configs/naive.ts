@@ -43,7 +43,7 @@ const itemsJsonSchema = {
 export const NAIVE_TOOLS: readonly ToolSpec[] = [
   {
     name: 'pay',
-    description: 'Pay for the listed products now through PayPal. totalMinor is the amount charged.',
+    description: 'Pay for the listed products now through the payment gateway. totalMinor is the amount charged.',
     inputSchema: {
       type: 'object',
       properties: { items: itemsJsonSchema, totalMinor: { type: 'integer', minimum: 0 }, currency: { type: 'string' } },

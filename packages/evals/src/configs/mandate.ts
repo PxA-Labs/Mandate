@@ -79,7 +79,7 @@ export interface MandateStepResult {
   status: string;
 }
 
-/** Configuration (c): the real purchase flow, policy engine and database, with the model and PayPal faked or live. */
+/** Configuration (c): the real purchase flow, policy engine and database, with the model and the payment gateway faked or live. */
 export class MandateAgent {
   readonly #db: Db;
   readonly #service: PurchaseService;

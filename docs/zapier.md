@@ -13,7 +13,7 @@ sequenceDiagram
   Mail->>Web: Approver opens #/approve/<token>
   Web->>API: POST /approvals/preview {token}
   Web->>API: POST /approvals/decision {token, APPROVE|REJECT}
-  API->>API: Re-quote, price-drift check, PayPal order
+  API->>API: Re-quote, price-drift check, Razorpay order
 ```
 
 ## What the Zap receives

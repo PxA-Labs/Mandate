@@ -19,12 +19,12 @@ Render adds a random suffix (`mandate-api-xxxx.onrender.com`) when a service nam
 ## First deploy
 
 1. Render dashboard → **New → Blueprint** → `PxA-Labs/Paypal` → branch `main` → name `mandate`. An org member can connect the org repo: the Blueprint page shows "You are deploying from a Blueprint for PxA-Labs/Paypal" when Render can read it.
-2. Render asks for every `sync: false` variable. Enter what you have now, then fix the URLs in step 4. **Names only below. Never paste values into git, issues, PRs or chat.** Judges get sandbox credentials only through the Devpost testing instructions (hard rule 7).
+2. Render asks for every `sync: false` variable. Enter what you have now, then fix the URLs in step 4. **Names only below. Never paste values into git, issues, PRs or chat.** Judge test credentials go only through the challenge submission (hard rule 7).
 
    | Variable | Set on | Value | Needed for |
    |---|---|---|---|
    | `DATABASE_URL` | mandate-api | Set by Render from `mandate-db` | Everything |
-   | `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET` | mandate-api | Sandbox app credentials (developer.paypal.com → Apps & Credentials → **Sandbox**) | Purchases |
+   | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | mandate-api | Test-mode API keys (dashboard.razorpay.com → Settings → API Keys). The client refuses keys that are not `rzp_test_` test keys | Purchases |
    | `LLM_API_KEY` | mandate-api | NVIDIA API key from build.nvidia.com. The other `LLM_*` values are set in `render.yaml` ([llm-layer.md](llm-layer.md) section 9). Set the key only once abuse protection is deployed | Purchases |
    | `LLM_FALLBACK_API_KEY` | mandate-api | Optional Gemini fallback ([llm-layer.md](llm-layer.md) section 9). Set it **in the same save** as `LLM_FALLBACK_MODEL`: one without the other is a config error and disables purchases. Use a key from a project without billing, and read the "Before turning the fallback on" notes first | Fallback |
    | `LLM_FALLBACK_MODEL` | mandate-api | `gemini-3.5-flash-lite` (verified locally; take the id from `GET <base>/models`). Not secret | Fallback |
@@ -35,8 +35,8 @@ Render adds a random suffix (`mandate-api-xxxx.onrender.com`) when a service nam
    | `WEB_ORIGIN` | mandate-api | The web app URL, no trailing slash | The browser calling the API (CORS) |
    | `WEB_APP_URL` | mandate-api | The web app URL | Review links in approval messages |
    | `ZAPIER_APPROVAL_WEBHOOK_URL` | mandate-api | Zapier Catch Hook ([zapier.md](zapier.md)) | Approval messages (optional) |
-   | `PAYPAL_RETURN_URL`, `PAYPAL_CANCEL_URL` | mandate-api | Where PayPal sends the buyer back. Default `https://example.com/paypal/...` | Optional |
-   | `PAYPAL_WEBHOOK_ID` | mandate-api | Id of the webhook on the sandbox app (see below) | Webhook route (optional: the 60 s reconcile job also settles orders) |
+   | `RAZORPAY_WEBHOOK_SECRET` | mandate-api | HMAC secret for webhook signature verification; the webhook route is served only when it is set | Webhook route (optional: the 60 s reconcile job also settles orders) |
+   | `VITE_RAZORPAY_KEY_ID` | mandate-web | The Razorpay test key id, for checkout.js on the buyer screen. Public by design (test mode); compiled into the web build, so a change needs a rebuild | Razorpay Checkout |
    | `VITE_API_URL` | mandate-web | The **API** URL | The web app. Compiled into public JavaScript at build time, so never a secret, and a change needs a rebuild |
 
 3. **Deploy Blueprint.** Render creates `mandate-db`, builds both services and starts `mandate-api` with `pnpm db:migrate && pnpm db:seed && pnpm --filter @mandate/api start`. The demo seed only inserts missing rows, so it is safe on every boot. The free plan has no Shell or pre-deploy command to run it once by hand.
@@ -48,7 +48,7 @@ Render adds a random suffix (`mandate-api-xxxx.onrender.com`) when a service nam
    pnpm smoke:deployed https://<api> --web https://<web> --purchase   # also submits one purchase
    ```
 
-   It prints one PASS/FAIL line per check (health, Postgres, demo mandate, dashboard summary, CORS, and with `--purchase`, a purchase decision) and exits non-zero on any failure. It prints status codes only, never bodies or configuration. `--purchase` is opt-in because an `ALLOW` holds demo budget and opens a sandbox PayPal order. It asks for whiteboard markers: the deployed API searches only the offline fixture catalog ([`fixture.ts`](../apps/api/src/modules/catalog/fixture.ts)), so a request must name one of its items or it ends `NO_MATCH`.
+   It prints one PASS/FAIL line per check (health, Postgres, demo mandate, dashboard summary, CORS, and with `--purchase`, a purchase decision) and exits non-zero on any failure. It prints status codes only, never bodies or configuration. `--purchase` is opt-in because an `ALLOW` holds demo budget and opens a Razorpay test-mode order. It asks for whiteboard markers: the deployed API searches only the offline fixture catalog ([`fixture.ts`](../apps/api/src/modules/catalog/fixture.ts)), so a request must name one of its items or it ends `NO_MATCH`.
 
 ## Gate 1 evidence
 
@@ -83,7 +83,7 @@ The API has no login, so these limits bound what an anonymous client can spend (
 | `POST /mandates/:id/purchases` (calls the LLM) | 5/minute per IP, on top of the above | `429 RATE_LIMITED` |
 | `/approvals/preview`, `/approvals/decision` | 10/minute per IP, to slow token guessing | `429 RATE_LIMITED` |
 | `POST /purchases/:id/capture` | 10/minute per IP: it calls PayPal and writes an order event even when refused | `429 RATE_LIMITED` |
-| `POST /webhooks/paypal` | 600/minute per IP, its own budget: a busy client cannot block PayPal | `429 RATE_LIMITED` |
+| `POST /webhooks/razorpay` | 600/minute per IP, its own budget: a busy client cannot block Razorpay | `429 RATE_LIMITED` |
 | `/health`, `/ready` | never limited (Render polls them) | |
 | LLM requests in flight | `LLM_MAX_CONCURRENT` (default 2) | `503 LLM_BUSY` |
 | LLM requests per UTC day | `LLM_DAILY_REQUEST_CAP` (default 100) | `429 LLM_DAILY_CAP`, `Retry-After` until midnight UTC |
@@ -95,14 +95,14 @@ The API has no login, so these limits bound what an anonymous client can spend (
 - **Per-IP limits are in memory**, per instance; a restart resets them, which is acceptable for per-minute windows. A client is an IPv4 address or an IPv6 /64 (`::ffff:a.b.c.d` counts as the IPv4 client). Memory is capped at 50,000 clients per limit, evicting the oldest first; an evicted client just starts a fresh window.
 - **The per-client daily quota is in memory too**, so a restart or the free plan's spin-down resets it; the Postgres-backed global cap still holds. It stores salted SHA-256 hashes of the client key (random salt per process), never raw IPs. It is spent before the global count is read and given back if the global cap refuses.
 - **Client IP behind Render's proxy.** `TRUST_PROXY` lists the proxy addresses or CIDRs whose `X-Forwarded-For` entries are trusted. Fastify walks the header from the right and stops at the first untrusted address, so a forged left-most entry is ignored. It is never `true` (which would trust the forgeable left-most entry), and not a hop count (Fastify 5.12 ignores numeric `trustProxy` by design). If the setting is too narrow, all clients share the proxy's address and are limited together: safe, but strict.
-- **Kill switch:** set `PURCHASES_ENABLED=false` on mandate-api and redeploy. The boot log says `feature disabled: PURCHASES_ENABLED=false`. It is enforced at one choke point in `PurchaseService`: every PayPal call that creates or captures an order goes through it, so no route, webhook or job can move money while it is off. The routes also answer early with `503`.
+- **Kill switch:** set `PURCHASES_ENABLED=false` on mandate-api and redeploy. The boot log says `feature disabled: PURCHASES_ENABLED=false`. It is enforced at one choke point in `PurchaseService`: every gateway call that creates or settles an order goes through it, so no route, webhook or job can move money while it is off. The routes also answer early with `503`.
 
   | Stops (no PayPal order is created or captured, no LLM call) | Keeps working |
   |---|---|
   | New purchase requests (`POST /mandates/:id/purchases`), including their LLM calls | Reads: purchases, mandates, dashboard, audit trail, approval previews |
   | `POST /purchases/:id/capture` | `/health`, `/ready` |
   | `APPROVE` decisions (the approval stays pending) | `REJECT` decisions, which release the budget hold |
-  | Captures a verified webhook or the reconcile job would start: the order is marked `capture_deferred_at` and an order event `capture_deferred` is recorded | Webhook signature verification and event recording; the webhook answers `200`, so PayPal does not retry |
+  | Settles from the provider's own order and payment records when a verified webhook or the reconcile job runs; the order state machine records the transition | Webhook signature verification and event recording; the webhook answers `200`, so Razorpay does not retry |
   | Retrying an order creation whose outcome was unknown | The expiry sweep, and reading PayPal orders (`getOrder`) to reconcile |
   | | Idempotent replays of an existing request, answered from the database |
 
@@ -122,13 +122,13 @@ The API has no login, so these limits bound what an anonymous client can spend (
 
 Reading the result: if `pickedHop` is `0`, the proxy's address is outside `TRUST_PROXY`, so all clients share one bucket (safe but strict); if the hash changes on every line from one network, a rotating CDN edge is being picked, so unrelated users share buckets and an attacker could get fresh ones. In either case, report `xffHops` and `pickedHop` and widen or narrow `TRUST_PROXY` before relying on the per-IP limits.
 
-## PayPal webhook
+## Razorpay webhook
 
-1. developer.paypal.com → **Apps & Credentials → Sandbox** → the app → **Sandbox Webhooks → Add Webhook**.
-2. URL: `https://<api>/webhooks/paypal`. Events: `CHECKOUT.ORDER.APPROVED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.PENDING`, `PAYMENT.CAPTURE.DENIED`. The handler only triggers a reconcile from PayPal's `getOrder`, and never trusts the payload for money state.
-3. Copy the **Webhook ID** into `PAYPAL_WEBHOOK_ID` on mandate-api and redeploy. The route is registered only when it is set.
+1. dashboard.razorpay.com → **Settings → Webhooks → Add New Webhook**.
+2. URL: `https://<api>/webhooks/razorpay`. Events: `payment.captured`, `payment.failed`, `order.paid`. The handler verifies the `X-Razorpay-Signature` header (HMAC-SHA256 over the raw body) before parsing, dedupes by `event:entityId`, and only triggers a reconcile that reads the order from Razorpay. The event payload is never trusted for money state.
+3. Copy the **webhook secret** into `RAZORPAY_WEBHOOK_SECRET` on mandate-api and redeploy. The route is registered only when it is set.
 
-`VERIFY`: the event list and a signature check against a delivery from PayPal's webhook simulator.
+`VERIFY`: event ordering across delivery attempts (dedupe assumes none).
 
 ## Every deploy after that
 

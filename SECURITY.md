@@ -1,6 +1,6 @@
 # Security Policy
 
-Mandate is a hackathon project that moves money through the **PayPal sandbox only**. It never handles real funds or real payment credentials. We still take security reports seriously, because the whole point of the project is to stop an AI agent from spending money it should not.
+Mandate is a challenge build that moves money through **Razorpay test mode only**. It never handles real funds or real payment credentials: the payments client refuses any key that is not a `rzp_test_` test key. We still take security reports seriously, because the whole point of the project is to stop an AI agent from spending money it should not.
 
 ## Supported versions
 
@@ -38,18 +38,20 @@ We especially want reports that break one of the project's [hard rules](CLAUDE.m
 
 ## What is out of scope
 
-- Vulnerabilities in PayPal, Render, Zapier, NVIDIA or other third-party services. Report those to the vendor.
+- Vulnerabilities in Razorpay, Render, Zapier, NVIDIA or other third-party services. Report those to the vendor.
 - Denial-of-service or load testing against the deployed demo.
 - Findings that need a compromised maintainer account or local machine.
 - Reports produced only by automated scanners, with no demonstrated impact.
 
 ## Safe harbor
 
-If you research in good faith, only use sandbox accounts, avoid harming other users' data and give us reasonable time to fix the problem before you disclose it, we will not pursue or support any action against you.
+If you research in good faith, only use test-mode accounts, avoid harming other users' data and give us reasonable time to fix the problem before you disclose it, we will not pursue or support any action against you.
 
 ## How the project defends itself
 
-- **The LLM proposes, code decides.** A deterministic policy engine with no I/O and no LLM (`packages/policy`) makes every spending decision. Only `packages/payments` calls PayPal, and import-boundary tests enforce that.
+- **The LLM proposes, code decides.** A deterministic policy engine with no I/O and no LLM (`packages/policy`) makes every spending decision. Only `packages/payments` calls Razorpay, and import-boundary tests enforce that.
 - **Product text is untrusted.** It is truncated, quarantined and wrapped in nonce-delimited blocks, and it is only used in model calls that have no tools.
-- **Money is stored as integer minor units plus an ISO currency code.** Every money-moving call has an idempotency key, and webhooks are deduplicated by event ID.
+- **Money is stored as integer minor units plus an ISO currency code.** Every money-moving call has an idempotency key: a Razorpay order's `receipt` is derived from the policy decision id, so the same approval can never create two orders. Webhooks are deduplicated by `event:entityId`, because Razorpay's delivery-id header differs per delivery attempt.
+- **Webhook signature verification.** The webhook handler verifies the `X-Razorpay-Signature` header as HMAC-SHA256 over the **raw request body** against `RAZORPAY_WEBHOOK_SECRET`, before the body is parsed. A signature failure is stored for forensics and never processed. A verified event only triggers reconciliation against Razorpay's own order records; the event payload itself is never trusted for money state.
+- **Key handling.** `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` are server-side environment variables, read through a redacting `Secret` wrapper, and never logged, returned in API responses or echoed in errors. The key id embedded in the web app (`VITE_RAZORPAY_KEY_ID`) is a test-mode public key by design. Only test keys are accepted anywhere in the codebase.
 - **CI runs** CodeQL, a secret scan, dependency review and OpenSSF Scorecard.
