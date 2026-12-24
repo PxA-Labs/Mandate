@@ -18,7 +18,7 @@ import {
 } from '../src/http/protection.js';
 import { PurchaseError, type PurchaseService } from '../src/modules/purchases/service.js';
 import type { MandateService } from '../src/modules/mandates/service.js';
-import type { PaypalWebhookHandler } from '../src/modules/webhooks/paypal.js';
+import type { RazorpayWebhookHandler } from '../src/modules/webhooks/razorpay.js';
 import { createTestDb } from './helpers/pglite.js';
 
 const MANDATE = DEMO_IDS.mandate;
@@ -153,7 +153,7 @@ describe('route buckets', () => {
   it.each([
     ['GET', '/health', []],
     ['GET', '/ready', []],
-    ['POST', '/webhooks/paypal', ['webhook']],
+    ['POST', '/webhooks/razorpay', ['webhook']],
     ['POST', '/mandates/:mandateId/purchases', ['global', 'purchase']],
     ['POST', '/approvals/preview', ['global', 'approval']],
     ['POST', '/approvals/decision', ['global', 'approval']],
@@ -195,7 +195,7 @@ describe('route buckets', () => {
       config: { logLevel: 'silent', webOrigins: ['https://web.example'] },
       purchases: stubPurchases().service,
       mandates: {} as unknown as MandateService,
-      paypalWebhooks: { handle: () => Promise.resolve({ status: 200 as const }) } as unknown as PaypalWebhookHandler,
+      razorpayWebhooks: { handle: () => Promise.resolve({ status: 200 as const }) } as unknown as RazorpayWebhookHandler,
     });
     await full.ready();
     const served = registeredRoutes(full);
@@ -238,12 +238,12 @@ describe('per-IP rate limits over HTTP', () => {
     }
   });
 
-  it('keeps the PayPal webhook on its own budget: a spent global budget does not block it', async () => {
+  it('keeps the Razorpay webhook on its own budget: a spent global budget does not block it', async () => {
     const handler = { handle: () => Promise.resolve({ status: 200 as const }) };
-    const a = await app({ paypalWebhooks: handler as unknown as PaypalWebhookHandler, protection: { limits: { global: 1 } } });
+    const a = await app({ razorpayWebhooks: handler as unknown as RazorpayWebhookHandler, protection: { limits: { global: 1 } } });
     await a.inject({ method: 'GET', url: '/nope', remoteAddress: '203.0.113.7' });
     expect((await a.inject({ method: 'GET', url: '/nope', remoteAddress: '203.0.113.7' })).statusCode).toBe(429);
-    const hook = await post(a, '/webhooks/paypal', { id: 'WH-1' });
+    const hook = await post(a, '/webhooks/razorpay', { event: 'payment.captured' });
     expect(hook.statusCode).not.toBe(429);
   });
 });

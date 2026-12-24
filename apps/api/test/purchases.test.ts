@@ -17,7 +17,7 @@ import {
   type PaymentGateway,
 } from '../src/modules/purchases/ports.js';
 import { hashToken, PurchaseError, PurchaseService, RESERVATION_TTL_MS } from '../src/modules/purchases/service.js';
-import { PaypalWebhookHandler, providerOrderIdOf } from '../src/modules/webhooks/paypal.js';
+import { RazorpayWebhookHandler, providerEventIdOf, providerOrderIdOf } from '../src/modules/webhooks/razorpay.js';
 import { createTestDb } from './helpers/pglite.js';
 
 const NOW = new Date('2026-11-10T12:00:00Z');
@@ -190,7 +190,7 @@ describe('purchase flow', () => {
     expect(payments.creates).toEqual([]);
   });
 
-  it('DENY: an injected quantity and a blocked category never reach PayPal, and the reasons are stored', async () => {
+  it('DENY: an injected quantity and a blocked category never reach the provider, and the reasons are stored', async () => {
     const mandateId = await newMandate();
     const laptop = candidate(2, 15_000);
     const card = candidate(3, 5_000);
@@ -341,9 +341,9 @@ describe('purchase flow', () => {
   it('a rejected create fails the order and releases the budget', async () => {
     const mandateId = await newMandate();
     const payments = new FakePayments();
-    payments.createResult = new GatewayError('REJECTED', 'PAYPAL_UNPROCESSABLE');
+    payments.createResult = new GatewayError('REJECTED', 'RAZORPAY_BAD_REQUEST');
     const { view } = await submit(service({}, payments).svc, mandateId);
-    expect(view).toMatchObject({ status: 'FAILED', failureCode: 'PAYPAL_UNPROCESSABLE', order: { state: 'FAILED' } });
+    expect(view).toMatchObject({ status: 'FAILED', failureCode: 'RAZORPAY_BAD_REQUEST', order: { state: 'FAILED' } });
     expect(await count("SELECT count(*) AS n FROM budget_reservation WHERE mandate_id = $1 AND state = 'RELEASED'", [mandateId])).toBe(1);
   });
 
@@ -481,7 +481,7 @@ describe('approvals', () => {
     expect(JSON.stringify(stored.rows)).not.toContain(token);
   });
 
-  it('APPROVE: opens a PayPal order for the approved amount, linked to the approval', async () => {
+  it('APPROVE: opens a provider order for the approved amount, linked to the approval', async () => {
     const { svc, view, token, payments } = await pendingApproval();
     const approved = await svc.decideApproval(token, 'APPROVE', 'email');
     expect(approved).toMatchObject({ status: 'PAYMENT_PENDING', order: { state: 'PAYMENT_PENDING' } });
@@ -668,9 +668,9 @@ describe('reconcile', () => {
   });
 });
 
-describe('PayPal webhooks', () => {
-  const approvedEvent = (id: string, orderId = 'PP123') =>
-    JSON.stringify({ id, event_type: 'CHECKOUT.ORDER.APPROVED', resource: { id: orderId, status: 'APPROVED' } });
+describe('Razorpay webhooks', () => {
+  const capturedEvent = (paymentId: string, orderId = 'PP123') =>
+    JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: { id: paymentId, order_id: orderId, status: 'captured' } } } });
 
   async function setup(verify: boolean | Error = true) {
     const payments = new FakePayments();
@@ -679,91 +679,106 @@ describe('PayPal webhooks', () => {
     const { svc } = service({}, payments);
     const { view } = await submit(svc, mandateId);
     // Each test gets its own provider order id so webhooks from other tests never match.
-    const providerOrderId = `PPW${next()}`;
+    const providerOrderId = `order_PPW${next()}`;
     await db.query('UPDATE payment_order SET provider_order_id = $2 WHERE purchase_request_id = $1', [view.id, providerOrderId]);
     payments.getResult = { providerOrderId, status: 'paid', providerStatus: 'paid', capturedAmount: { amountMinor: 1000, currency: 'USD' } };
-    const handler = new PaypalWebhookHandler({ db, payments, purchases: svc });
+    const handler = new RazorpayWebhookHandler({ db, payments, purchases: svc });
     return { handler, svc, view, payments, providerOrderId };
   }
 
   it('verifies, stores and reconciles: the provider record, checked by reconcile(), settles the order', async () => {
     const { handler, svc, view, providerOrderId } = await setup();
-    const eventId = `WH-${next()}`;
-    expect(await handler.handle({}, approvedEvent(eventId, providerOrderId))).toEqual({ status: 200, result: 'processed' });
+    const paymentId = `pay_${next()}`;
+    expect(await handler.handle({}, capturedEvent(paymentId, providerOrderId))).toEqual({ status: 200, result: 'processed' });
     expect((await svc.get(view.id)).status).toBe('CAPTURED');
     const stored = await db.query<{ processing_state: string; signature_verified: boolean }>(
       'SELECT processing_state, signature_verified FROM webhook_event WHERE provider_event_id = $1',
-      [eventId],
+      [`payment.captured:${paymentId}`],
     );
     expect(stored.rows[0]).toEqual({ processing_state: 'PROCESSED', signature_verified: true });
   });
 
-  it('dedupes a redelivery by event id', async () => {
+  it('dedupes a redelivery by event identity, whatever the delivery header says', async () => {
     const { handler, providerOrderId, svc, view } = await setup();
-    const eventId = `WH-${next()}`;
-    await handler.handle({}, approvedEvent(eventId, providerOrderId));
-    expect(await handler.handle({}, approvedEvent(eventId, providerOrderId))).toEqual({ status: 200, result: 'duplicate' });
+    const paymentId = `pay_${next()}`;
+    await handler.handle({}, capturedEvent(paymentId, providerOrderId));
+    expect(await handler.handle({}, capturedEvent(paymentId, providerOrderId))).toEqual({ status: 200, result: 'duplicate' });
     expect((await svc.get(view.id)).status).toBe('CAPTURED');
   });
 
   it('stores an unverified event for forensics and never acts on it', async () => {
     const { handler, svc, view, providerOrderId, payments } = await setup(false);
-    const eventId = `WH-${next()}`;
-    expect(await handler.handle({}, approvedEvent(eventId, providerOrderId))).toEqual({ status: 401, result: 'unverified' });
+    const paymentId = `pay_${next()}`;
+    const raw = capturedEvent(paymentId, providerOrderId);
+    expect(await handler.handle({}, raw)).toEqual({ status: 401, result: 'unverified' });
     expect((await svc.get(view.id)).status).toBe('PAYMENT_PENDING');
     expect(payments.settles).toEqual([]);
-    const stored = await db.query<{ processing_state: string; signature_verified: boolean }>(
-      'SELECT processing_state, signature_verified FROM webhook_event WHERE provider_event_id = $1',
-      [eventId],
+    const stored = await db.query<{ processing_state: string; signature_verified: boolean; event_type: string }>(
+      "SELECT processing_state, signature_verified, event_type FROM webhook_event WHERE provider = 'razorpay' AND signature_verified = false",
     );
-    expect(stored.rows[0]).toEqual({ processing_state: 'IGNORED', signature_verified: false });
+    expect(stored.rows[0]).toEqual({ processing_state: 'IGNORED', signature_verified: false, event_type: 'payment.captured' });
     // A forged event cannot be "upgraded" by redelivering it later with a valid signature.
     payments.verifyResult = true;
-    expect(await handler.handle({}, approvedEvent(eventId, providerOrderId))).toEqual({ status: 200, result: 'duplicate' });
+    expect(await handler.handle({}, raw)).toEqual({ status: 200, result: 'duplicate' });
+    expect((await svc.get(view.id)).status).toBe('PAYMENT_PENDING');
   });
 
-  it('answers 503 when the provider cannot verify, so it redelivers', async () => {
-    const { handler, providerOrderId } = await setup(new Error('provider down'));
-    expect(await handler.handle({}, approvedEvent(`WH-${next()}`, providerOrderId))).toEqual({ status: 503, result: 'verification_unavailable' });
+  it('answers 503 when the secret is missing, so Razorpay redelivers', async () => {
+    const { handler, providerOrderId } = await setup(new Error('no webhook secret'));
+    expect(await handler.handle({}, capturedEvent(`pay_${next()}`, providerOrderId))).toEqual({ status: 503, result: 'verification_unavailable' });
   });
 
   it('retries a verified event whose processing failed', async () => {
     const { handler, svc, view, providerOrderId } = await setup();
-    const eventId = `WH-${next()}`;
+    const paymentId = `pay_${next()}`;
     vi.spyOn(svc, 'reconcile').mockRejectedValueOnce(new Error('transient'));
-    expect(await handler.handle({}, approvedEvent(eventId, providerOrderId))).toEqual({ status: 503, result: 'processing_failed' });
-    // The provider redelivers the same event id; this time it is processed.
-    expect(await handler.handle({}, approvedEvent(eventId, providerOrderId))).toEqual({ status: 200, result: 'processed' });
+    expect(await handler.handle({}, capturedEvent(paymentId, providerOrderId))).toEqual({ status: 503, result: 'processing_failed' });
+    // Razorpay redelivers the same event; this time it is processed.
+    expect(await handler.handle({}, capturedEvent(paymentId, providerOrderId))).toEqual({ status: 200, result: 'processed' });
     expect((await svc.get(view.id)).status).toBe('CAPTURED');
   });
 
   it.each([
-    ['an event for an order we do not know', { id: 'WH-unknown-order', event_type: 'CHECKOUT.ORDER.APPROVED', resource: { id: 'NOTOURS1' } }],
-    ['an event type we do not handle', { id: 'WH-other-type', event_type: 'BILLING.PLAN.CREATED', resource: { id: 'P-1' } }],
-  ])('ignores %s', async (_label, event) => {
+    [
+      'an event for an order we do not know',
+      JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: { id: 'pay_X1', order_id: 'order_NOTOURS', status: 'captured' } } } }),
+    ],
+    ['an event type we do not handle', JSON.stringify({ event: 'refund.processed', payload: { refund: { entity: { id: 'rfnd_X1' } } } })],
+    ['an event whose shape we do not read', JSON.stringify({ event: 'payment.captured', payload: { payment: 'not-an-entity' } })],
+  ])('ignores %s', async (_label, rawBody) => {
     const { handler } = await setup();
-    expect(await handler.handle({}, JSON.stringify({ ...event, id: `${event.id}-${next()}` }))).toEqual({ status: 200, result: 'ignored' });
+    expect(await handler.handle({}, rawBody)).toEqual({ status: 200, result: 'ignored' });
   });
 
-  it('rejects a malformed event', async () => {
+  it('rejects a malformed body', async () => {
     const { handler } = await setup();
-    expect(await handler.handle({}, JSON.stringify({ event_type: 'X' }))).toEqual({ status: 400, result: 'malformed' });
+    expect(await handler.handle({}, JSON.stringify({ event: 'X' }))).toEqual({ status: 400, result: 'malformed' });
     expect(await handler.handle({}, 'not json')).toEqual({ status: 400, result: 'malformed' });
   });
 
-  it('finds the order id on capture events', () => {
-    expect(providerOrderIdOf('PAYMENT.CAPTURE.COMPLETED', { id: 'CAP1', supplementary_data: { related_ids: { order_id: 'PP9' } } })).toBe('PP9');
-    expect(providerOrderIdOf('PAYMENT.CAPTURE.COMPLETED', { id: 'CAP1' })).toBeUndefined();
-    expect(providerOrderIdOf('CHECKOUT.ORDER.APPROVED', { id: 'lower-case-not-an-id' })).toBeUndefined();
+  it('derives the order id and the stable event identity from the payload', () => {
+    const payload = { payment: { entity: { id: 'pay_ABC', order_id: 'order_PP9', status: 'captured' } } };
+    expect(providerOrderIdOf('payment.captured', payload)).toBe('order_PP9');
+    expect(providerEventIdOf('payment.captured', payload)).toBe('payment.captured:pay_ABC');
+    expect(providerOrderIdOf('order.paid', { order: { entity: { id: 'order_PP9', status: 'paid' } } })).toBe('order_PP9');
+    expect(providerEventIdOf('order.paid', { order: { entity: { id: 'order_PP9', status: 'paid' } } })).toBe('order.paid:order_PP9');
+    expect(providerOrderIdOf('payment.captured', { payment: { entity: { id: 'pay_ABC' } } })).toBeUndefined();
+    expect(providerOrderIdOf('payment.captured', { payment: { entity: { id: 'pay_ABC', order_id: 'lower-case' } } })).toBeUndefined();
+    expect(providerOrderIdOf('refund.processed', payload)).toBeUndefined();
   });
 
-  it('is served at POST /webhooks/paypal', async () => {
+  it('is served at POST /webhooks/razorpay', async () => {
     const { handler, providerOrderId, svc } = await setup();
-    const app = await buildApp({ config: { logLevel: 'silent' }, logger: false, purchases: svc, paypalWebhooks: handler });
+    const app = await buildApp({ config: { logLevel: 'silent' }, logger: false, purchases: svc, razorpayWebhooks: handler });
     try {
-      const ok = await app.inject({ method: 'POST', url: '/webhooks/paypal', headers: { 'content-type': 'application/json' }, payload: approvedEvent(`WH-${next()}`, providerOrderId) });
+      const ok = await app.inject({
+        method: 'POST',
+        url: '/webhooks/razorpay',
+        headers: { 'content-type': 'application/json' },
+        payload: capturedEvent(`pay_${next()}`, providerOrderId),
+      });
       expect(ok.json()).toEqual({ result: 'processed' });
-      const bad = await app.inject({ method: 'POST', url: '/webhooks/paypal', headers: { 'content-type': 'application/json' }, payload: JSON.stringify({ nope: true }) });
+      const bad = await app.inject({ method: 'POST', url: '/webhooks/razorpay', headers: { 'content-type': 'application/json' }, payload: JSON.stringify({ nope: true }) });
       expect(bad.statusCode).toBe(400);
     } finally {
       await app.close();
@@ -940,14 +955,14 @@ describe('kill switch (PURCHASES_ENABLED=false) at the PurchaseService choke poi
 
   it('answers a verified webhook with 200, records the event, and settles a paid order', async () => {
     const { view, off, tripwire } = await pendingOrder();
-    const providerOrderId = `PPKS${next()}`;
+    const providerOrderId = `order_PPKN${next()}`;
     await db.query('UPDATE payment_order SET provider_order_id = $2 WHERE purchase_request_id = $1', [view.id, providerOrderId]);
     tripwire.getResult = { providerOrderId, status: 'paid', providerStatus: 'paid', capturedAmount: { amountMinor: 1000, currency: 'USD' } };
-    const handler = new PaypalWebhookHandler({ db, payments: tripwire, purchases: off });
-    const eventId = `WH-KS-${next()}`;
-    const event = { id: eventId, event_type: 'CHECKOUT.ORDER.APPROVED', resource: { id: providerOrderId, status: 'APPROVED' } };
-    expect(await handler.handle({}, JSON.stringify(event))).toEqual({ status: 200, result: 'processed' });
-    expect(await count('SELECT count(*) AS n FROM webhook_event WHERE provider_event_id = $1 AND signature_verified', [eventId])).toBe(1);
+    const handler = new RazorpayWebhookHandler({ db, payments: tripwire, purchases: off });
+    const paymentId = `pay_KS${next()}`;
+    const rawBody = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: { id: paymentId, order_id: providerOrderId, status: 'captured' } } } });
+    expect(await handler.handle({}, rawBody)).toEqual({ status: 200, result: 'processed' });
+    expect(await count('SELECT count(*) AS n FROM webhook_event WHERE provider_event_id = $1 AND signature_verified', [`payment.captured:${paymentId}`])).toBe(1);
     expect((await off.get(view.id)).status).toBe('CAPTURED');
     expect(tripwire.moneyCalls).toBe(0);
   });

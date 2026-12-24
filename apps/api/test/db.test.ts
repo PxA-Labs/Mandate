@@ -202,7 +202,7 @@ describe('schema constraints', () => {
       ),
     ).toMatch(/unique/);
     const insert =
-      "INSERT INTO webhook_event (provider, provider_event_id, event_type, payload, signature_verified) VALUES ('paypal', 'WH-1', 'PAYMENT.CAPTURE.COMPLETED', '{}'::jsonb, true)";
+      "INSERT INTO webhook_event (provider, provider_event_id, event_type, payload, signature_verified) VALUES ('razorpay', 'payment.captured:pay_TEST1', 'payment.captured', '{}'::jsonb, true)";
     await db.query(insert);
     expect(await rejects(insert)).toMatch(/unique/);
   });

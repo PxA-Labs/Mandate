@@ -4,9 +4,9 @@ import type { Db } from './db/db.js';
 import { loadZapierConfig, ZapierApprovalNotifier, ZapierConfigError } from './modules/approvals/zapier.js';
 import { FixtureCatalog } from './modules/catalog/fixture.js';
 import { MandateService } from './modules/mandates/service.js';
-import { paypalGatewayFromEnv } from './modules/payments/gateway.js';
+import { razorpayGatewayFromEnv } from './modules/payments/gateway.js';
 import { PurchaseService } from './modules/purchases/service.js';
-import { PaypalWebhookHandler } from './modules/webhooks/paypal.js';
+import { RazorpayWebhookHandler } from './modules/webhooks/razorpay.js';
 import { purchaseRequestsToday } from './http/protection.js';
 
 export type Env = Readonly<Record<string, string | undefined>>;
@@ -17,8 +17,8 @@ export interface ComposeOptions {
   log: Pick<FastifyBaseLogger, 'debug' | 'info' | 'warn' | 'error'>;
   /** Tests inject a scripted provider; production builds the adapter LLM_PROVIDER names. */
   llmAdapter?: ProviderAdapter;
-  /** Tests inject a fake fetch for PayPal. */
-  paypalFetch?: (url: string, init: RequestInit) => Promise<Response>;
+  /** Tests inject a fake fetch for Razorpay. */
+  razorpayFetch?: (url: string, init: RequestInit) => Promise<Response>;
   /** Tests inject a fake fetch for the Zapier webhook. */
   zapierFetch?: (url: string, init: RequestInit) => Promise<Response>;
   /** PURCHASES_ENABLED (#62). Default true. Off: the purchase service refuses every money-moving and LLM path. */
@@ -27,7 +27,7 @@ export interface ComposeOptions {
 
 /** A feature that is off, and the variable names (never values) that would turn it on. */
 export interface Disabled {
-  feature: 'purchases' | 'paypal-webhooks' | 'approval-notifications';
+  feature: 'purchases' | 'razorpay-webhooks' | 'approval-notifications';
   missing: readonly string[];
 }
 
@@ -35,7 +35,7 @@ export interface Composition {
   /** Needs only the database. */
   mandates?: MandateService;
   purchases?: PurchaseService;
-  paypalWebhooks?: PaypalWebhookHandler;
+  razorpayWebhooks?: RazorpayWebhookHandler;
   /** Today's LLM-consuming requests, for the daily cap (#62). Set whenever purchases are. */
   countLlmRequestsToday?: () => Promise<number>;
   disabled: Disabled[];
@@ -75,16 +75,16 @@ export function compose(options: ComposeOptions): Composition {
     missing.push(...error.variables);
   }
 
-  const paypal = paypalGatewayFromEnv(env, options.paypalFetch);
-  if (!paypal.ok) missing.push(...paypal.variables);
+  const razorpay = razorpayGatewayFromEnv(env, options.razorpayFetch);
+  if (!razorpay.ok) missing.push(...razorpay.variables);
 
   const mandates = db ? { mandates: new MandateService(db) } : {};
-  if (!db || !client || !paypal.ok) {
+  if (!db || !client || !razorpay.ok) {
     return {
       ...mandates,
       disabled: [
         { feature: 'purchases', missing },
-        { feature: 'paypal-webhooks', missing: [...missing, 'PAYPAL_WEBHOOK_ID'] },
+        { feature: 'razorpay-webhooks', missing: [...missing, 'RAZORPAY_WEBHOOK_SECRET'] },
       ],
     };
   }
@@ -106,13 +106,13 @@ export function compose(options: ComposeOptions): Composition {
     intentParser: new LlmIntentParser(client),
     catalog: new FixtureCatalog({ onDropped: (count) => log.warn({ count }, 'catalog.dropped') }),
     ranker: new LlmRanker(client),
-    payments: paypal.gateway,
+    payments: razorpay.gateway,
     ...(approvalNotifier ? { approvalNotifier } : {}),
     ...(options.purchasesEnabled === undefined ? {} : { paymentsEnabled: options.purchasesEnabled }),
   });
   const countLlmRequestsToday = () => purchaseRequestsToday(db, new Date());
-  if (!paypal.webhooksEnabled) {
-    return { ...mandates, purchases, countLlmRequestsToday, disabled: [...disabled, { feature: 'paypal-webhooks', missing: ['PAYPAL_WEBHOOK_ID'] }] };
+  if (!razorpay.webhooksEnabled) {
+    return { ...mandates, purchases, countLlmRequestsToday, disabled: [...disabled, { feature: 'razorpay-webhooks', missing: ['RAZORPAY_WEBHOOK_SECRET'] }] };
   }
-  return { ...mandates, purchases, countLlmRequestsToday, paypalWebhooks: new PaypalWebhookHandler({ db, payments: paypal.gateway, purchases }), disabled };
+  return { ...mandates, purchases, countLlmRequestsToday, razorpayWebhooks: new RazorpayWebhookHandler({ db, payments: razorpay.gateway, purchases }), disabled };
 }

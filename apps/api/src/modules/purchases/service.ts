@@ -76,7 +76,7 @@ export interface PurchaseServiceDeps {
   /** Sends the approver their single-use link (Zapier, #26). Without one, approvals can only expire. */
   approvalNotifier?: ApprovalNotifier;
   now?: () => Date;
-  /** PURCHASES_ENABLED (#62). Default true. Off: no PayPal order is created or captured, and no LLM call starts. */
+  /** PURCHASES_ENABLED (#62). Default true. Off: no provider order is created or settled, and no LLM call starts. */
   paymentsEnabled?: boolean;
 }
 
@@ -140,7 +140,7 @@ interface Context {
 
 /**
  * The purchase flow (docs/uml.md sections 2-4): request -> intent -> candidates -> proposal -> cart priced in
- * code -> policy decision under the mandate lock -> reservation -> PayPal order. The LLM ports only ever
+ * code -> policy decision under the mandate lock -> reservation -> provider order. The LLM ports only ever
  * propose; this class decides what is stored and what is paid (hard rules 1 and 2).
  */
 export class PurchaseService {
@@ -305,8 +305,8 @@ export class PurchaseService {
     if (order.provider_order_id === null) {
       // Kill switch: no new order call; the job retries once payments are back on.
       if (!this.#paymentsEnabled) return this.get(requestId);
-      // The create call never confirmed. Retrying with the same PayPal-Request-Id returns the original order if
-      // PayPal created one, and creates it once if not (VERIFY: PayPal's idempotency window on the sandbox).
+      // The create call never confirmed. Retrying with the same receipt returns the original order if the
+      // provider created one, and creates it once if not.
       const reservationId = await this.#reservationFor(db, order.policy_decision_id);
       if (reservationId) {
         await this.#createPayment(ctx, { orderId: order.id, decisionId: order.policy_decision_id, reservationId, amount: expected });
@@ -364,7 +364,7 @@ export class PurchaseService {
     return settled;
   }
 
-  /** The PayPal order id is how a webhook names an order; this maps it back to our request. */
+  /** The provider order id is how a webhook names an order; this maps it back to our request. */
   async requestForProviderOrder(providerOrderId: string): Promise<string | undefined> {
     const { rows } = await this.#deps.db.query<{ purchase_request_id: string }>(
       'SELECT purchase_request_id FROM payment_order WHERE provider_order_id = $1',

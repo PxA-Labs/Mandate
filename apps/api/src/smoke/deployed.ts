@@ -10,7 +10,7 @@ export interface SmokeOptions {
   apiUrl: string;
   /** The web app's origin: checks the API's CORS answer for it. */
   webOrigin?: string;
-  /** Also submits one purchase request. Off by default: an ALLOW holds demo budget and opens a sandbox PayPal order. */
+  /** Also submits one purchase request. Off by default: an ALLOW holds demo budget and opens a test-mode Razorpay order. */
   purchase?: boolean;
   fetch?: FetchLike;
   timeoutMs?: number;
@@ -23,7 +23,7 @@ export interface Check {
 }
 
 // Must name an item of the fixture catalog the deployed API searches (modules/catalog/fixture.ts): 2 x 11.50 USD,
-// office supplies, below the demo mandate's per-item cap and approval threshold, so it is ALLOWed and reaches PayPal.
+// office supplies, below the demo mandate's per-item cap and approval threshold, so it is ALLOWed and reaches Razorpay.
 const PURCHASE_TEXT = 'Two packs of whiteboard markers for the office';
 
 /** Only plain strings from a response reach the output; anything else prints as the fallback. */

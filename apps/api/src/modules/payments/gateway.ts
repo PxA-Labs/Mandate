@@ -1,12 +1,4 @@
-import { addMoney, type Money } from '@mandate/shared';
-import {
-  type FetchLike,
-  loadPaypalConfig,
-  PaymentError,
-  PaypalClient,
-  PaypalConfigError,
-  type OrderSummary,
-} from '@mandate/payments';
+import { type FetchLike, loadRazorpayConfig, PaymentError, RazorpayClient, RazorpayConfigError, type RazorpayOrderSummary } from '@mandate/payments';
 import {
   GatewayError,
   type CaptureOrSettleInput,
@@ -16,15 +8,15 @@ import {
   type RefundInput,
 } from '../purchases/ports.js';
 
-type ClientSurface = Pick<PaypalClient, 'createOrder' | 'captureOrder' | 'getOrder' | 'verifyWebhookSignature'>;
+type ClientSurface = Pick<RazorpayClient, 'createOrder' | 'captureOrSettle' | 'reconcile' | 'refund' | 'verifyWebhookSignature'>;
 
 /**
- * The purchase flow's view of PayPal, translated into the provider-neutral PaymentGateway vocabulary.
- * The only file in the API that imports @mandate/payments (hard rule 1, enforced by test/boundary.test.ts).
- * Buyer-approval orders only. Charging a vaulted wallet works in sandbox (docs/spike-results.md) but is
- * not wired in here yet.
+ * The purchase flow's view of Razorpay, in the provider-neutral PaymentGateway vocabulary. The only file in
+ * the API that imports @mandate/payments (hard rule 1, enforced by test/boundary.test.ts). Razorpay orders
+ * are INR-only, auto-captured and immutable: the amounts come from the policy decision, and settle means
+ * reading the provider's own records, never trusting a checkout callback.
  */
-export class PaypalGateway implements PaymentGateway {
+export class RazorpayGateway implements PaymentGateway {
   readonly #client: ClientSurface;
 
   constructor(client: ClientSurface) {
@@ -32,69 +24,49 @@ export class PaypalGateway implements PaymentGateway {
   }
 
   async createOrder(input: CreateOrderInput): Promise<GatewayOrder> {
-    return mapErrors(async () => {
-      const order = await this.#client.createOrder({ ...input, paymentSource: { kind: 'buyer-approval' } });
-      return toGatewayOrder(order);
-    });
+    return mapErrors(async () => toGatewayOrder(await this.#client.createOrder(input)));
   }
 
   async captureOrSettle(input: CaptureOrSettleInput): Promise<GatewayOrder> {
-    // PayPal is a manual-capture provider, so finishing the payment is the capture call.
-    return mapErrors(async () => toGatewayOrder(await this.#client.captureOrder(input.providerOrderId, input.idempotencyKey, input.expected)));
+    return mapErrors(async () => toGatewayOrder(await this.#client.captureOrSettle(input)));
   }
 
   async reconcile(providerOrderId: string): Promise<GatewayOrder> {
-    return mapErrors(async () => toGatewayOrder(await this.#client.getOrder(providerOrderId)));
+    return mapErrors(async () => toGatewayOrder(await this.#client.reconcile(providerOrderId)));
   }
 
-  refund(input: RefundInput): Promise<{ providerRefundId: string }> {
-    // The port makes the contract explicit; refunds are not wired into the flow yet.
-    void input;
-    return Promise.reject(new GatewayError('REJECTED', 'REFUND_NOT_IMPLEMENTED'));
+  async refund(input: RefundInput): Promise<{ providerRefundId: string }> {
+    return mapErrors(async () => this.#client.refund(input));
   }
 
-  async verifyWebhook(headers: Readonly<Record<string, string | string[] | undefined>>, rawBody: string): Promise<boolean> {
-    // PayPal verifies against the event as parsed JSON; malformed JSON cannot be a genuine delivery.
-    let event: unknown;
-    try {
-      event = JSON.parse(rawBody);
-    } catch {
-      return false;
-    }
-    return this.#client.verifyWebhookSignature(headers, event);
+  verifyWebhook(headers: Readonly<Record<string, string | string[] | undefined>>, rawBody: string): Promise<boolean> {
+    const signature = headerOf(headers, 'x-razorpay-signature');
+    return Promise.resolve(this.#client.verifyWebhookSignature(rawBody, signature));
   }
 }
 
-/** Neutral vocabulary <- PayPal's order statuses. APPROVED and VOIDED keep waiting for the buyer or the expiry sweep. */
-const STATUS: Record<string, GatewayOrder['status']> = {
-  CREATED: 'created',
-  SAVED: 'created',
-  PAYER_ACTION_REQUIRED: 'attempted',
-  APPROVED: 'attempted',
-  COMPLETED: 'paid',
-  VOIDED: 'attempted',
-};
-
-function toGatewayOrder(order: OrderSummary): GatewayOrder {
-  const completed = order.captures.filter((c) => c.status === 'COMPLETED');
-  let captured: Money | undefined;
-  try {
-    captured = completed.reduce<Money | undefined>((sum, c) => (sum ? addMoney(sum, c.amount) : c.amount), undefined);
-  } catch {
-    // Captures in different currencies cannot be summed; leave it unset so reconciliation does not mark paid.
-    captured = undefined;
-  }
+function toGatewayOrder(order: RazorpayOrderSummary): GatewayOrder {
+  // Only a captured payment counts as taken; anything else keeps the order pending.
+  const captured = order.payment !== undefined && order.payment.status === 'captured' ? order.payment.amount : undefined;
   return {
     providerOrderId: order.id,
-    status: STATUS[order.status] ?? 'created',
+    status: order.status,
     providerStatus: order.status,
-    ...(order.approveUrl === undefined ? {} : { approveUrl: order.approveUrl }),
+    ...(order.payment === undefined ? {} : { providerPaymentId: order.payment.id }),
     ...(captured === undefined ? {} : { capturedAmount: captured }),
-    ...(order.captures.some((c) => c.status === 'PENDING') ? { capturePending: true as const } : {}),
   };
 }
 
-/** AMOUNT_MISMATCH comes after money moved, so like a timeout it needs reconciling, never "not captured". */
+/** Reads one header however the platform casing came through. */
+function headerOf(headers: Readonly<Record<string, string | string[] | undefined>>, name: string): string {
+  const value = headers[name] ?? headers[name.toUpperCase()] ?? Object.entries(headers).find(([key]) => key.toLowerCase() === name)?.[1];
+  return Array.isArray(value) ? (value[0] ?? '') : (value ?? '');
+}
+
+/**
+ * AMOUNT_MISMATCH comes after money moved, so like a timeout it needs reconciling, never "not captured".
+ * A capture that simply has not happened yet is a plain rejection: the order stays open.
+ */
 const NEEDS_RECONCILE = new Set(['UNKNOWN_OUTCOME', 'AMOUNT_MISMATCH']);
 
 async function mapErrors<T>(run: () => Promise<T>): Promise<T> {
@@ -104,27 +76,28 @@ async function mapErrors<T>(run: () => Promise<T>): Promise<T> {
     if (error instanceof PaymentError) {
       throw new GatewayError(NEEDS_RECONCILE.has(error.code) ? 'UNKNOWN_OUTCOME' : 'REJECTED', error.code);
     }
-    // Anything unclassified after a money-moving call could have reached PayPal: treat it as unknown.
+    // Anything unclassified after a money-moving call could have reached the provider: treat it as unknown.
     throw new GatewayError('UNKNOWN_OUTCOME', 'UNCLASSIFIED');
   }
 }
 
-export type PaypalGatewayFromEnv =
-  | { ok: true; gateway: PaypalGateway; webhooksEnabled: boolean }
+export type RazorpayGatewayFromEnv =
+  | { ok: true; gateway: RazorpayGateway; webhooksEnabled: boolean }
   | { ok: false; variables: readonly string[] };
 
 /**
  * Builds the gateway from the environment. Lives here because only this module may import @mandate/payments.
- * Invalid or missing configuration returns the variable names only, never their values.
+ * Invalid or missing configuration returns the variable names only, never their values. Test keys only:
+ * a live key is a configuration error.
  */
-export function paypalGatewayFromEnv(env: Readonly<Record<string, string | undefined>>, fetchImpl?: FetchLike): PaypalGatewayFromEnv {
+export function razorpayGatewayFromEnv(env: Readonly<Record<string, string | undefined>>, fetchImpl?: FetchLike): RazorpayGatewayFromEnv {
   let config;
   try {
-    config = loadPaypalConfig(env);
+    config = loadRazorpayConfig(env);
   } catch (error) {
-    if (error instanceof PaypalConfigError) return { ok: false, variables: error.variables };
+    if (error instanceof RazorpayConfigError) return { ok: false, variables: error.variables };
     throw error;
   }
-  const client = new PaypalClient({ config, ...(fetchImpl ? { fetch: fetchImpl } : {}) });
-  return { ok: true, gateway: new PaypalGateway(client), webhooksEnabled: config.webhookId !== undefined };
+  const client = new RazorpayClient({ config, ...(fetchImpl ? { fetch: fetchImpl } : {}) });
+  return { ok: true, gateway: new RazorpayGateway(client), webhooksEnabled: config.webhookSecret !== undefined };
 }

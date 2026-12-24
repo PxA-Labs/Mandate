@@ -56,7 +56,7 @@ describe('runSmoke', () => {
     expect(body['requestKey']).toMatch(/^smoke-[0-9a-f-]{36}$/);
   });
 
-  it('asks for an office-supplies item the deployed fixture catalog sells, so the request can reach PayPal', async () => {
+  it('asks for an office-supplies item the deployed fixture catalog sells, so the request can reach Razorpay', async () => {
     const { fetch, calls } = fakeApi();
     await runSmoke({ apiUrl: API, purchase: true, fetch });
     const post = calls.find((c) => c.init?.method === 'POST');

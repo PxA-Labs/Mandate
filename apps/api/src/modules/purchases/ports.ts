@@ -2,7 +2,7 @@ import type { Reason } from '@mandate/policy';
 import type { Candidate, Money, Proposal, PurchaseIntent } from '@mandate/shared';
 
 /**
- * The purchase flow depends on these interfaces, not on the LLM or PayPal directly. Real implementations:
+ * The purchase flow depends on these interfaces, not on the LLM or the payment provider directly. Real implementations:
  * intent parser (#17), catalog (#16) and ranker (#18) from packages/llm; the payment gateway from
  * modules/payments (the only module allowed to import @mandate/payments, hard rule 1).
  */
@@ -59,7 +59,7 @@ export interface GatewayOrder {
   status: 'created' | 'attempted' | 'paid';
   /** The provider's own status string, kept for the audit trail. */
   providerStatus?: string;
-  /** The provider's payment id once one exists (Razorpay `pay_...`, a PayPal capture id). */
+  /** The provider's payment id once one exists (Razorpay `pay_...`). */
   providerPaymentId?: string;
   /** Where the buyer approves the order, when the provider needs a hosted page. */
   approveUrl?: string;

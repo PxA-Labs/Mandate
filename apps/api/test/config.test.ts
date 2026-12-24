@@ -38,7 +38,7 @@ describe('loadApiConfig', () => {
   });
 
   it('ignores unrelated variables', () => {
-    expect(loadApiConfig({ PAYPAL_CLIENT_SECRET: 'x', PATH: '/usr/bin' }).port).toBe(3000);
+    expect(loadApiConfig({ RAZORPAY_KEY_SECRET: 'x', PATH: '/usr/bin' }).port).toBe(3000);
   });
 
   it.each([

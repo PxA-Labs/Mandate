@@ -1,5 +1,4 @@
-export * from './amount.js';
-export * from './client.js';
-export * from './config.js';
-export * from './errors.js';
-export { type OrderStatus, OrderStatusSchema } from './schemas.js';
+export * from './providers/razorpay/client.js';
+export * from './providers/razorpay/config.js';
+export * from './providers/razorpay/errors.js';
+export { type OrderStatus, OrderStatusSchema, type PaymentStatus, PaymentStatusSchema } from './providers/razorpay/schemas.js';

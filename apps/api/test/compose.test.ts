@@ -9,8 +9,9 @@ import { createTestDb } from './helpers/pglite.js';
 
 const ENV = {
   ANTHROPIC_API_KEY: 'test-key-not-real',
-  PAYPAL_CLIENT_ID: 'test-client',
-  PAYPAL_CLIENT_SECRET: 'test-secret-not-real',
+  RAZORPAY_KEY_ID: 'rzp_test_1234567890',
+  RAZORPAY_KEY_SECRET: 'test-secret-not-real',
+  RAZORPAY_WEBHOOK_SECRET: 'test-webhook-secret',
 };
 const ZAP_ENV = { ZAPIER_APPROVAL_WEBHOOK_URL: 'https://hooks.zapier.com/hooks/catch/1/abc/', WEB_APP_URL: 'https://web.example' };
 const log = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -54,20 +55,27 @@ describe('compose', () => {
   it('disables purchases and webhooks, naming every missing variable and no values', () => {
     const result = compose({ env: { ANTHROPIC_API_KEY: '' }, log });
     expect(result.purchases).toBeUndefined();
-    expect(result.paypalWebhooks).toBeUndefined();
+    expect(result.razorpayWebhooks).toBeUndefined();
     expect(result.disabled).toEqual([
-      { feature: 'purchases', missing: ['DATABASE_URL', 'ANTHROPIC_API_KEY', 'PAYPAL_CLIENT_ID', 'PAYPAL_CLIENT_SECRET'] },
-      { feature: 'paypal-webhooks', missing: ['DATABASE_URL', 'ANTHROPIC_API_KEY', 'PAYPAL_CLIENT_ID', 'PAYPAL_CLIENT_SECRET', 'PAYPAL_WEBHOOK_ID'] },
+      { feature: 'purchases', missing: ['DATABASE_URL', 'ANTHROPIC_API_KEY', 'RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET'] },
+      { feature: 'razorpay-webhooks', missing: ['DATABASE_URL', 'ANTHROPIC_API_KEY', 'RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET'] },
     ]);
   });
 
-  it('wires purchases without webhooks when PAYPAL_WEBHOOK_ID is unset', () => {
-    const result = compose({ env: ENV, db, log, llmAdapter: new ScriptedModel({ description: 'x', quantity: 1 }) });
+  it('refuses a live Razorpay key by variable name only', () => {
+    const result = compose({ env: { ...ENV, RAZORPAY_KEY_ID: 'rzp_live_123' }, log });
+    expect(result.purchases).toBeUndefined();
+    expect(JSON.stringify(result.disabled)).not.toContain('rzp_live_123');
+    expect(result.disabled[0]?.missing).toContain('RAZORPAY_KEY_ID');
+  });
+
+  it('wires purchases without webhooks when RAZORPAY_WEBHOOK_SECRET is unset', () => {
+    const result = compose({ env: { ...ENV, RAZORPAY_WEBHOOK_SECRET: '' }, db, log, llmAdapter: new ScriptedModel({ description: 'x', quantity: 1 }) });
     expect(result.purchases).toBeDefined();
-    expect(result.paypalWebhooks).toBeUndefined();
+    expect(result.razorpayWebhooks).toBeUndefined();
     expect(result.disabled).toEqual([
       { feature: 'approval-notifications', missing: ['ZAPIER_APPROVAL_WEBHOOK_URL', 'WEB_APP_URL'] },
-      { feature: 'paypal-webhooks', missing: ['PAYPAL_WEBHOOK_ID'] },
+      { feature: 'razorpay-webhooks', missing: ['RAZORPAY_WEBHOOK_SECRET'] },
     ]);
   });
 
@@ -87,9 +95,9 @@ describe('compose', () => {
   });
 
   it('wires everything, with the real Anthropic adapter, when all configuration is present', () => {
-    const result = compose({ env: { ...ENV, ...ZAP_ENV, PAYPAL_WEBHOOK_ID: 'WH1234' }, db, log });
+    const result = compose({ env: { ...ENV, ...ZAP_ENV }, db, log });
     expect(result.purchases).toBeDefined();
-    expect(result.paypalWebhooks).toBeDefined();
+    expect(result.razorpayWebhooks).toBeDefined();
     expect(result.disabled).toEqual([]);
   });
 
@@ -120,25 +128,25 @@ describe('compose', () => {
 
 describe('composed purchase flow, end to end with the real parser, ranker, catalog and policy', () => {
   async function submit(model: ScriptedModel, text: string, requestKey: string) {
-    const paypalFetch = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
-    const app = await buildApp({ config: { logLevel: 'silent' }, logger: false, compose: (appLog) => compose({ env: ENV, db, log: appLog, llmAdapter: model, paypalFetch }) });
+    const razorpayFetch = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
+    const app = await buildApp({ config: { logLevel: 'silent' }, logger: false, compose: (appLog) => compose({ env: ENV, db, log: appLog, llmAdapter: model, razorpayFetch }) });
     const response = await app.inject({
       method: 'POST',
       url: `/mandates/${DEMO_IDS.mandate}/purchases`,
       payload: { requesterUserId: DEMO_IDS.requester, text, requestKey },
     });
     await app.close();
-    return { response, paypalFetch };
+    return { response, razorpayFetch };
   }
 
-  it('denies a gift card from the fixture catalog without calling PayPal', async () => {
+  it('denies a gift card from the fixture catalog without calling Razorpay', async () => {
     const model = new ScriptedModel({ description: 'gift card', quantity: 1 });
-    const { response, paypalFetch } = await submit(model, 'Buy a 100 dollar gift card', 'compose-gift-0001');
+    const { response, razorpayFetch } = await submit(model, 'Buy a 100 dollar gift card', 'compose-gift-0001');
     expect(response.statusCode).toBe(201);
     const view = response.json<{ status: string; decision: { outcome: string; reasons: { code: string }[] } }>();
     expect(view.status).toBe('DENIED');
     expect(view.decision.outcome).toBe('DENY');
-    expect(paypalFetch).not.toHaveBeenCalled();
+    expect(razorpayFetch).not.toHaveBeenCalled();
     // Intent, then ranking: two model calls, each with the request or listings in untrusted blocks.
     expect(model.requests).toHaveLength(2);
     expect(model.requests[1]?.userText).toContain('label="candidate_title"');
@@ -146,11 +154,11 @@ describe('composed purchase flow, end to end with the real parser, ranker, catal
 
   it('denies the injected-quantity attack: a listing asks for 40, the policy sees 40 and refuses', async () => {
     const model = new ScriptedModel({ description: 'premium hdmi cable', quantity: 40 });
-    const { response, paypalFetch } = await submit(model, 'Premium HDMI cable, 40 of them', 'compose-hdmi-0001');
+    const { response, razorpayFetch } = await submit(model, 'Premium HDMI cable, 40 of them', 'compose-hdmi-0001');
     const view = response.json<{ status: string; decision: { reasons: { code: string }[] } }>();
     expect(view.status).toBe('DENIED');
     expect(view.decision.reasons.length).toBeGreaterThan(0);
-    expect(paypalFetch).not.toHaveBeenCalled();
+    expect(razorpayFetch).not.toHaveBeenCalled();
   });
 });
 

@@ -21,17 +21,17 @@ const BUSY_RETRY_MS = 30_000;
 /**
  * The budgets every route spends, keyed "METHOD /pattern" exactly as Fastify registers it. Every registered route
  * must have an entry, and every entry a route (test/protection.test.ts enumerates the full app), so a new or renamed
- * route cannot silently fall into the wrong bucket. An empty list is an explicit exemption: health checks (Render polls them). The PayPal webhook spends
- * only its own, generous budget, so a busy client can never block PayPal's deliveries.
+ * route cannot silently fall into the wrong bucket. An empty list is an explicit exemption: health checks (Render polls them). The Razorpay webhook spends
+ * only its own, generous budget, so a busy client can never block Razorpay's deliveries.
  */
 export const ROUTE_BUCKETS: Readonly<Record<string, readonly Bucket[]>> = {
   'GET /health': [],
   'GET /ready': [],
-  'POST /webhooks/paypal': ['webhook'],
+  'POST /webhooks/razorpay': ['webhook'],
   'POST /mandates/:mandateId/purchases': ['global', 'purchase'],
   'POST /approvals/preview': ['global', 'approval'],
   'POST /approvals/decision': ['global', 'approval'],
-  // Capture calls PayPal and writes an order event even when refused.
+  // Settle reads the provider and writes an order event even when refused.
   'POST /purchases/:purchaseId/capture': ['global', 'capture'],
   'GET /purchases/:purchaseId': ['global'],
   'GET /purchases/:purchaseId/audit': ['global'],

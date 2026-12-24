@@ -39,18 +39,14 @@ services:
         fromDatabase:
           name: mandate-db
           property: connectionString
-      # PayPal sandbox app credentials (packages/payments is sandbox-only; there is no live setting).
-      - key: PAYPAL_CLIENT_ID
+      # Razorpay TEST-MODE credentials (packages/payments refuses any key that is not rzp_test_*; no live setting).
+      - key: RAZORPAY_KEY_ID
         sync: false
-      - key: PAYPAL_CLIENT_SECRET
+      - key: RAZORPAY_KEY_SECRET
         sync: false
-      - key: PAYPAL_RETURN_URL
-        sync: false
-      - key: PAYPAL_CANCEL_URL
-        sync: false
-      # Id of the webhook registered on the sandbox app for https://<service>/webhooks/paypal. Without it the
-      # webhook route is not registered; the reconcile job still settles orders by polling PayPal.
-      - key: PAYPAL_WEBHOOK_ID
+      # Webhook secret for https://<service>/webhooks/razorpay (HMAC-SHA256 over the raw body). Without it the
+      # webhook route is not registered; the reconcile job still settles orders by polling Razorpay.
+      - key: RAZORPAY_WEBHOOK_SECRET
         sync: false
       # LLM (packages/llm, docs/llm-layer.md section 9): Mistral Large 4 on NVIDIA's API catalog. Only the key
       # is secret; take the model id from https://integrate.api.nvidia.com/v1/models, never guess it.

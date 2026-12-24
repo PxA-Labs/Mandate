@@ -19,7 +19,7 @@ export interface JobOptions {
 /**
  * In-process background work for a **single instance** (render.yaml runs one). Passes never overlap within
  * the process, and a failure in one job is logged without stopping the other or the timer. sweepExpired
- * re-checks each approval under a row lock. reconcile() takes no lock: it re-reads PayPal's order and reuses
+ * re-checks each approval under a row lock. reconcile() takes no lock: it re-reads the provider's order and reuses
  * the original idempotency key, but two instances could still race on the same order, so do not scale out
  * before adding a lock (e.g. SELECT ... FOR UPDATE SKIP LOCKED) there.
  */
