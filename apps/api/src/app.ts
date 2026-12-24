@@ -9,24 +9,24 @@ import { mandateRoutes } from './modules/mandates/routes.js';
 import type { MandateService } from './modules/mandates/service.js';
 import { purchaseRoutes } from './modules/purchases/routes.js';
 import type { PurchaseService } from './modules/purchases/service.js';
-import { paypalWebhookRoutes, type PaypalWebhookHandler } from './modules/webhooks/paypal.js';
+import { razorpayWebhookRoutes, type RazorpayWebhookHandler } from './modules/webhooks/razorpay.js';
 
 export interface AppOptions {
   config: Pick<ApiConfig, 'logLevel' | 'webOrigins'>;
   readinessChecks?: readonly ReadinessCheck[];
-  /** Registered only when the database and every port (LLM, catalog, PayPal) are configured. */
+  /** Registered only when the database and every port (LLM, catalog, Razorpay) are configured. */
   purchases?: PurchaseService;
   /** Mandate setup and dashboard reads. Registered when the database is configured. */
   mandates?: MandateService;
-  /** Registered only when PAYPAL_WEBHOOK_ID is configured, so signatures can be verified. */
-  paypalWebhooks?: PaypalWebhookHandler;
+  /** Registered only when RAZORPAY_WEBHOOK_SECRET is configured, so signatures can be verified. */
+  razorpayWebhooks?: RazorpayWebhookHandler;
   /**
    * Builds the services with the app's own logger, for the server entry point. Its result is used when
-   * `purchases` and `paypalWebhooks` are not passed directly.
+   * `purchases` and `razorpayWebhooks` are not passed directly.
    */
   compose?: (log: FastifyBaseLogger) => {
     purchases?: PurchaseService;
-    paypalWebhooks?: PaypalWebhookHandler;
+    razorpayWebhooks?: RazorpayWebhookHandler;
     mandates?: MandateService;
     countLlmRequestsToday?: () => Promise<number>;
   };
@@ -60,7 +60,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             level: options.config.logLevel,
             // Credentials and webhook signatures must never reach the logs (hard rule 7).
             redact: {
-              paths: ['req.headers.authorization', 'req.headers.cookie', 'req.headers["paypal-transmission-sig"]'],
+              paths: ['req.headers.authorization', 'req.headers.cookie', 'req.headers["x-razorpay-signature"]'],
               censor: '[REDACTED]',
             },
           },
@@ -81,7 +81,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 
   const composed = options.compose?.(app.log) ?? {};
   const purchases = options.purchases ?? composed.purchases;
-  const paypalWebhooks = options.paypalWebhooks ?? composed.paypalWebhooks;
+  const razorpayWebhooks = options.razorpayWebhooks ?? composed.razorpayWebhooks;
   const mandates = options.mandates ?? composed.mandates;
   const countLlmRequestsToday = options.protection?.countLlmRequestsToday ?? composed.countLlmRequestsToday;
 
@@ -95,6 +95,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   await app.register(healthRoutes(options.readinessChecks ?? []));
   if (purchases) await app.register(purchaseRoutes(purchases, guard));
   if (mandates) await app.register(mandateRoutes(mandates));
-  if (paypalWebhooks) await app.register(paypalWebhookRoutes(paypalWebhooks));
+  if (razorpayWebhooks) await app.register(razorpayWebhookRoutes(razorpayWebhooks));
   return app;
 }

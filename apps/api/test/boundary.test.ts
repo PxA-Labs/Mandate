@@ -3,14 +3,14 @@ import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-// Hard rule 1: only the payments module talks to PayPal. Inside the API that means only files under
-// src/modules/payments/ may import @mandate/payments or any PayPal SDK.
+// Hard rule 1: only the payments module talks to the payment provider. Inside the API that means only files
+// under src/modules/payments/ may import @mandate/payments or any provider SDK (PayPal or Razorpay).
 
 const SRC = fileURLToPath(new URL('../src', import.meta.url));
 const PAYMENTS_DIR = 'modules/payments/';
-// The last pattern catches PayPal SDK packages by name; relative imports of our own modules (such as the
-// signature-verified webhook handler in modules/webhooks/paypal.ts) are not packages and do not hold credentials.
-const FORBIDDEN = [/^@mandate\/payments(\/|$)/, /(^|\/)packages\/payments(\/|$)/, /^[^.].*paypal/i];
+// The last patterns catch provider SDK packages by name; relative imports of our own modules (such as the
+// signature-verified webhook handler in modules/webhooks/razorpay.ts) are not packages and do not hold credentials.
+const FORBIDDEN = [/^@mandate\/payments(\/|$)/, /(^|\/)packages\/payments(\/|$)/, /^(?!\.).*(?:paypal|razorpay)/i];
 const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)['"]([^'"]+)['"]/g;
 
 export function specifiers(source: string): string[] {
@@ -38,28 +38,29 @@ function readSources(dir: string): { path: string; source: string }[] {
 
 describe('payments import boundary', () => {
   it.each([
-    ['a static import', "import { PaypalClient } from '@mandate/payments';"],
-    ['a type-only import', "import type { OrderSummary } from '@mandate/payments';"],
+    ['a static import', "import { RazorpayClient } from '@mandate/payments';"],
+    ['a type-only import', "import type { RazorpayOrderSummary } from '@mandate/payments';"],
     ['a dynamic import', "const p = await import('@mandate/payments');"],
     ['a re-export', "export * from '@mandate/payments';"],
     ['a PayPal SDK', "import { Client } from '@paypal/paypal-server-sdk';"],
-    ['a relative path into the package', "import { x } from '../../../packages/payments/src/client.js';"],
+    ['a Razorpay SDK', "import { Razorpay } from 'razorpay';"],
+    ['a relative path into the package', "import { x } from '../../../packages/payments/src/providers/razorpay/client.js';"],
   ])('flags %s outside the payments module', (_label, source) => {
     expect(violations([{ path: 'modules/intake/routes.ts', source }])).toHaveLength(1);
   });
 
-  it('allows a relative import of an API module that happens to be named paypal', () => {
-    const source = "import { paypalWebhookRoutes } from './modules/webhooks/paypal.js';";
+  it('allows a relative import of an API module that happens to be named razorpay', () => {
+    const source = "import { razorpayWebhookRoutes } from './modules/webhooks/razorpay.js';";
     expect(violations([{ path: 'app.ts', source }])).toEqual([]);
   });
 
   it('allows the payments module itself', () => {
-    const source = "import { PaypalClient } from '@mandate/payments';";
+    const source = "import { RazorpayClient } from '@mandate/payments';";
     expect(violations([{ path: 'modules/payments/service.ts', source }])).toEqual([]);
   });
 
   it('does not let a look-alike directory through', () => {
-    const source = "import { PaypalClient } from '@mandate/payments';";
+    const source = "import { RazorpayClient } from '@mandate/payments';";
     expect(violations([{ path: 'modules/payments-helpers/x.ts', source }])).toHaveLength(1);
   });
 

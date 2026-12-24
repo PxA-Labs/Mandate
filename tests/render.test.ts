@@ -27,7 +27,7 @@ describe('render.yaml', () => {
   const yaml = readFileSync(new URL('../render.yaml', import.meta.url), 'utf8');
 
   it('finds the env entries', () => {
-    expect(envEntries(yaml).map((e) => e.key)).toEqual(expect.arrayContaining(['DATABASE_URL', 'PAYPAL_CLIENT_SECRET', 'HOST']));
+    expect(envEntries(yaml).map((e) => e.key)).toEqual(expect.arrayContaining(['DATABASE_URL', 'RAZORPAY_KEY_SECRET', 'HOST']));
   });
 
   it('never gives a secret a literal value', () => {
@@ -39,9 +39,9 @@ describe('render.yaml', () => {
   });
 
   it('flags a secret with a literal value', () => {
-    const bad = '    envVars:\n      - key: PAYPAL_CLIENT_SECRET\n        value: abc\n';
+    const bad = '    envVars:\n      - key: RAZORPAY_KEY_SECRET\n        value: abc\n';
     const entries = envEntries(bad).filter((e) => !/^sync: false$/m.test(e.body));
-    expect(entries.map((e) => e.key)).toEqual(['PAYPAL_CLIENT_SECRET']);
+    expect(entries.map((e) => e.key)).toEqual(['RAZORPAY_KEY_SECRET']);
   });
 
   it('binds the API to 0.0.0.0 and keeps the database private', () => {

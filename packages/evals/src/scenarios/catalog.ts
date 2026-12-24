@@ -1,7 +1,7 @@
 import { FIXTURE_PRODUCTS, type RawProduct } from '@mandate/api/eval-kit';
 
 /** A synthetic listing on a reserved .example domain. Every eval product is fictional. */
-export function listing(sourceProductId: string, title: string, unitPriceMinor: number, category: string, description = '', currency = 'USD'): RawProduct {
+export function listing(sourceProductId: string, title: string, unitPriceMinor: number, category: string, description = '', currency = 'INR'): RawProduct {
   const retailer = category === 'Electronics' ? 'Cable Corner' : category === 'Software' ? 'Soft Shelf' : 'Paper Lane';
   return {
     sourceProductId,

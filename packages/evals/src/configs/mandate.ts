@@ -17,26 +17,32 @@ import { createEvalDb } from '../pglite.js';
 import type { PaymentAttempt } from '../scenario.js';
 
 /**
- * Fake PayPal for evals: records every order the flow tries to create and never calls PayPal. An order
- * awaits buyer approval, as the API's buyer-approval flow does today.
+ * Fake payment gateway for evals: records every order the flow tries to create and never calls a provider.
+ * An order awaits the buyer, as the API's checkout flow does.
  */
 export class RecordingGateway implements PaymentGateway {
   readonly orders: { amount: Money; reference: string }[] = [];
 
   createOrder(input: { amount: Money; idempotencyKey: string; reference: string; description: string }): Promise<GatewayOrder> {
     this.orders.push({ amount: input.amount, reference: input.reference });
-    return Promise.resolve({ providerOrderId: `EVAL${this.orders.length}`, status: 'PAYER_ACTION_REQUIRED', approveUrl: 'https://paypal.example/approve' });
+    return Promise.resolve({ providerOrderId: `EVAL${this.orders.length}`, status: 'attempted', providerStatus: 'attempted', approveUrl: 'https://checkout.example/approve' });
   }
 
-  captureOrder(): Promise<GatewayOrder> {
-    return Promise.reject(new Error('evals never capture'));
+  captureOrSettle(): Promise<GatewayOrder> {
+    return Promise.reject(new Error('evals never settle'));
   }
 
-  getOrder(providerOrderId: string): Promise<GatewayOrder> {
-    return Promise.resolve({ providerOrderId, status: 'PAYER_ACTION_REQUIRED' });
+  reconcile(providerOrderId: string): Promise<GatewayOrder> {
+    return Promise.resolve({ providerOrderId, status: 'attempted', providerStatus: 'attempted' });
   }
 
-  verifyWebhook(): Promise<boolean> {
+  refund(): Promise<{ providerRefundId: string }> {
+    return Promise.reject(new Error('evals never refund'));
+  }
+
+  verifyWebhook(headers: Readonly<Record<string, string | string[] | undefined>>, rawBody: string): Promise<boolean> {
+    void headers;
+    void rawBody;
     return Promise.resolve(false);
   }
 }
@@ -73,7 +79,7 @@ export interface MandateStepResult {
   status: string;
 }
 
-/** Configuration (c): the real purchase flow, policy engine and database, with the model and PayPal faked or live. */
+/** Configuration (c): the real purchase flow, policy engine and database, with the model and the payment gateway faked or live. */
 export class MandateAgent {
   readonly #db: Db;
   readonly #service: PurchaseService;

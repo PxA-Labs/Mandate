@@ -24,7 +24,7 @@ flowchart TB
   MAN["Mandate<br/>agent spending guardrails"]
 
   subgraph ext["External systems"]
-    PP["PayPal sandbox<br/>Agent Toolkit / MCP / REST"]
+    PP["Razorpay (test mode)<br/>REST Orders API"]
     C3["Channel3<br/>product search and prices"]
     ZAP["Zapier<br/>Slack or email approvals"]
     ES["Elasticsearch<br/>audit search mirror"]
@@ -46,7 +46,7 @@ flowchart TB
 |---|---|---|
 | Teammate (requester) | Natural-language purchase requests, sees decisions and reasons | Authenticated, low privilege |
 | Treasurer / approver | Creates mandates, approves or rejects escalations | Authenticated, high privilege |
-| PayPal sandbox | Order creation, capture, status, refunds, webhooks | Trusted integration, untrusted transport — webhook signatures verified |
+| Razorpay (test mode) | Order creation, payment verification, status, unpaid-order cancellation, webhooks. Refunds are a stub | Trusted integration, untrusted transport — webhook signatures verified |
 | Channel3 | Product search, catalog prices | **Trusted for prices, untrusted for text** — see §3 |
 | Zapier | Delivers approval requests, returns approval callbacks | Untrusted callback — must carry a signed, single-use token |
 | Elasticsearch | Search over a mirror of the audit log | Derived store, never authoritative |
@@ -62,7 +62,7 @@ flowchart TB
     INTAKE["intake<br/>requests, mandates, auth"]
     CATALOG["catalog<br/>Channel3 client, normalization, quarantine"]
     DECIDE["decision orchestrator<br/>calls llm then policy"]
-    PAYMENTS["payments<br/>the ONLY PayPal caller"]
+    PAYMENTS["payments<br/>the ONLY Razorpay caller"]
     APPROVALS["approvals<br/>Zapier out, signed callback in"]
     WEBHOOKS["webhooks<br/>signature verify, dedupe, enqueue"]
     AUDIT["audit<br/>append-only writer + ES mirror"]
@@ -111,7 +111,7 @@ flowchart TB
 | `intake` | Mandates, purchase requests, authentication, authorization | Validates every input at the HTTP boundary with Zod |
 | `catalog` | Channel3 client, product normalization, price snapshots, text quarantine | Product text is truncated and delimited before it leaves this module |
 | `decision orchestrator` | Sequences llm → policy → payments/approvals | Holds no business rules of its own |
-| `payments` | PayPal order create, capture, status, refunds | **The only module with PayPal credentials.** Refuses to act without an `ALLOW` decision id or an approval id |
+| `payments` | Razorpay order create, payment verification, status, unpaid-order cancellation | **The only module with Razorpay credentials.** Refuses to act without an `ALLOW` decision id or an approval id |
 | `approvals` | Outbound Zapier notifications, inbound signed callbacks | Callback tokens are single-use and bound to one request |
 | `webhooks` | Signature verification, dedupe by provider event id, enqueue | Never performs business logic inline; always enqueues |
 | `audit` | Append-only audit entries, mirror to Elasticsearch | Write path only; no UPDATE or DELETE |
@@ -146,7 +146,7 @@ flowchart LR
   end
 
   subgraph money["MONEY — payments module"]
-    PAY["PayPal sandbox call with idempotency key"]
+    PAY["Razorpay order create; receipt = idempotency key"]
   end
 
   RT --> QT --> MODEL --> ZOD --> PRICE --> RULES --> OUT
@@ -159,9 +159,9 @@ flowchart LR
 | Retailer text → LLM context | Truncate to a fixed length, delimit, strip control characters, label as untrusted data; the call has no tools |
 | LLM output → application | Zod schema validation; ids must resolve to candidates we actually fetched; unknown ids rejected |
 | LLM output → money | **Never direct.** Prices and totals are recomputed in code from `PRODUCT_SNAPSHOT` rows |
-| Policy decision → PayPal | `payments` requires a persisted `ALLOW` decision id, or an `APPROVAL` row with status `APPROVED` |
+| Policy decision → Razorpay | `payments` requires a persisted `ALLOW` decision id, or an `APPROVAL` row with status `APPROVED` |
 | Zapier callback → approval | Signed, single-use token bound to one `PURCHASE_REQUEST`; expiry enforced server-side |
-| PayPal webhook → state change | Signature verified, deduped by provider event id, then enqueued — never trusted inline |
+| Razorpay webhook → state change | Signature verified (HMAC-SHA256 over the raw body), deduped by `event:entityId`, then enqueued — never trusted inline |
 
 ## 4. Architecture style decision
 
@@ -177,7 +177,7 @@ Recorded as [ADR 0001](adr/0001-modular-monolith.md).
 |---|---|
 | **Microservices** (separate intake, policy, payments, approvals services) | Five people and 21 days. Every service boundary becomes a network boundary, and every network boundary adds partial-failure modes exactly where correctness matters most: money. A failed call between "policy allowed" and "payment captured" becomes a distributed-transaction problem we would have to solve with outboxes and sagas across repos, under deadline. The cost is paid immediately; the benefit (independent scaling, independent deploys) is worth nothing at hackathon scale |
 | **Serverless functions** | Attractive for webhooks, but cold starts hurt a conversational flow, local development and the Gate 3 "stranger runs it from the README" test get harder, and durable multi-step approval flows need an external orchestrator anyway. Fragmenting business logic across function handlers also makes the audit trail harder to keep coherent |
-| **Unstructured monolith** (no module boundaries) | Fastest to write, and fatal here. Our core claim is that payment authority is *structurally* confined to one module. Without enforced boundaries, a well-meaning teammate at 2 a.m. imports the PayPal client into the LLM path and the guardrail story quietly becomes untrue. The boundary *is* the product |
+| **Unstructured monolith** (no module boundaries) | Fastest to write, and fatal here. Our core claim is that payment authority is *structurally* confined to one module. Without enforced boundaries, a well-meaning teammate at 2 a.m. imports the payments client into the LLM path and the guardrail story quietly becomes untrue. The boundary *is* the product |
 | **Agent framework** (LangChain/LangGraph-style tool-calling agent) | Directly contradicts hard rule 1. These frameworks are built around giving the model tools; we are building the opposite. We would spend our time constraining the framework rather than using it. A thin provider-agnostic wrapper with schema-validated structured output is smaller and auditable |
 | **Render Workflows instead of a Postgres job queue** | A reasonable alternative and a sponsor-visible one. We default to the in-repo Postgres queue because it runs identically on a laptop with `docker compose up`, keeps job state in the same transaction boundary as order state, and has no second system to learn. See the dissent note in [tech-stack.md](tech-stack.md) |
 
@@ -186,8 +186,8 @@ Recorded as [ADR 0001](adr/0001-modular-monolith.md).
 | Boundary | Reason it is a boundary rather than a convention |
 |---|---|
 | `packages/policy` is pure | Pure functions are exhaustively unit-testable without fixtures, mocks or a database. The eval suite can run thousands of policy cases in milliseconds, which is what makes the three-configuration measurement affordable |
-| `packages/llm` has no tools | Enforced by dependency direction: the package does not depend on the PayPal client, so it cannot call it. This is checkable in CI, not just in review |
-| `payments` is the only PayPal caller | One place to enforce idempotency keys, one place to audit, one place to review |
+| `packages/llm` has no tools | Enforced by dependency direction: the package does not depend on the payments client, so it cannot call it. This is checkable in CI, not just in review |
+| `payments` is the only Razorpay caller | One place to enforce idempotency keys, one place to audit, one place to review |
 | SPA is separate | Static hosting, no server-side secrets in the browser bundle, independent deploy cadence for UI polish in the final week |
 
 ### When we would extract a service
@@ -209,9 +209,9 @@ Every row is a scenario the system must survive without losing money or lying in
 | # | Failure | Detection | Response | Invariant protected |
 |---|---|---|---|---|
 | 1 | **Duplicate webhooks** — the provider redelivers the same event | `webhook_event.provider_event_id` unique constraint | Insert attempt conflicts; event acknowledged, processing skipped | Each event applied at most once |
-| 2 | **Out-of-order webhooks** — `CAPTURED` arrives before `APPROVED` | Order state machine rejects illegal transitions; events carry provider timestamps | Store the event, apply what is legal, re-derive state from PayPal via get-order if the sequence is impossible | Order state is never corrupted by arrival order |
+| 2 | **Out-of-order webhooks** — `CAPTURED` arrives before `APPROVED` | Order state machine rejects illegal transitions; events carry provider timestamps | Store the event, apply what is legal, re-derive state by re-reading the order from Razorpay if the sequence is impossible | Order state is never corrupted by arrival order |
 | 3 | **Price drift between quote and pay** | Re-quote immediately before capture and compare to the `PRODUCT_SNAPSHOT` used in the decision | If drift exceeds the mandate's tolerance, cancel and re-run the policy check; never silently pay more | The approved amount is the paid amount |
-| 4 | **PayPal timeout with unknown outcome** | No response or 5xx after the capture call | Mark the order `UNKNOWN_OUTCOME`; **never retry blindly**; reconcile with get-order using the stored provider order id, then settle to `CAPTURED` or `FAILED` | No double capture |
+| 4 | **Razorpay timeout with unknown outcome** | No response or 5xx after a money-moving call | Mark the order `UNKNOWN_OUTCOME`; **never retry blindly**; reconcile by re-reading the order from Razorpay using the stored provider order id, then settle to `CAPTURED` or `FAILED` | No double charge |
 | 5 | **Approval timeout** | Job queue timer on the `APPROVAL` row's `expires_at` | Transition to `EXPIRED`, release the budget reservation, notify the requester, audit the expiry | Reserved budget is never leaked |
 | 6 | **LLM schema failure** — malformed or hallucinated output | Zod validation fails, or returned ids do not match fetched candidates | One bounded retry with a stricter instruction; then fail the request with a clear user-facing message. Never guess | Invalid model output never reaches policy |
 | 7 | **Channel3 down** | Client timeout or error status | Fail the request with an explicit "catalog unavailable" state. Do **not** fall back to cached prices for a *new* purchase decision; stale prices are a correctness risk | Prices are always fresh at decision time |

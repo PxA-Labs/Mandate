@@ -7,6 +7,7 @@ export const ALLOWED_DEPENDENCIES = ['@anthropic-ai/sdk', '@mandate/shared', 'zo
 /** Never importable from the LLM layer: payment code, apps, the policy engine, the eval baselines. */
 export const FORBIDDEN_SPECIFIERS: readonly RegExp[] = [
   /paypal/i,
+  /razorpay/i,
   /(^|\/)apps\//,
   /(^|\/)packages\/(policy|evals)(\/|$)/,
   /^@mandate\/(policy|evals|api|web)(\/|$)/,

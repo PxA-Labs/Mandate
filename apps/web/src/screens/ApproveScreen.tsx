@@ -66,7 +66,7 @@ export function ApproveScreen({ token }: { token: string }) {
         <h1>{state.decision === 'APPROVE' ? 'Approved' : 'Rejected'}</h1>
         <p className="lede">
           {state.decision === 'APPROVE'
-            ? 'The price was checked again before paying. The requester can now finish the payment on PayPal.'
+            ? 'The price was checked again before paying. The requester can now pay it with Razorpay Checkout.'
             : 'Nothing was bought, and the budget hold was released.'}
         </p>
         <DecisionSlip purchase={state.purchase} />

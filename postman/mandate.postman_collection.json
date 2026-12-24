@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Mandate API (sandbox)",
-    "description": "Spending guardrails for AI agents. Run against a local API (pnpm dev) or a deployed one: set baseUrl.\n\nSandbox only. There is no sign-in yet: requests name the acting person, and the API checks their organization and role. The ids below are the seeded demo data (pnpm db:seed). No secrets belong in this collection: PayPal and LLM keys live in the API environment, never here.",
+    "description": "Spending guardrails for AI agents. Run against a local API (pnpm dev) or a deployed one: set baseUrl.\n\nSandbox only. There is no sign-in yet: requests name the acting person, and the API checks their organization and role. The ids below are the seeded demo data (pnpm db:seed). No secrets belong in this collection: Razorpay and LLM keys live in the API environment, never here.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -223,7 +223,7 @@
                 "purchases"
               ]
             },
-            "description": "Plain-language request. The agent parses it and ranks catalog products; code prices the cart; the policy engine decides. requestKey is the idempotency key: resending the same key returns the first result. Needs ANTHROPIC_API_KEY and PayPal sandbox keys on the API.",
+            "description": "Plain-language request. The agent parses it and ranks catalog products; code prices the cart; the policy engine decides. requestKey is the idempotency key: resending the same key returns the first result. Needs an LLM key and Razorpay test-mode keys on the API.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"requesterUserId\": \"{{requesterId}}\",\n  \"text\": \"Two sets of whiteboard markers for the club room.\",\n  \"requestKey\": \"postman-{{$guid}}\"\n}",
@@ -270,7 +270,7 @@
                 "purchases"
               ]
             },
-            "description": "Gift cards are not an allowed category in the demo mandate: expect DENIED with CATEGORY_NOT_ALLOWED and no PayPal call.",
+            "description": "Gift cards are not an allowed category in the demo mandate: expect DENIED with CATEGORY_NOT_ALLOWED and no Razorpay call.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"requesterUserId\": \"{{requesterId}}\",\n  \"text\": \"Buy one 100 USD digital gift card for the raffle.\",\n  \"requestKey\": \"postman-{{$guid}}\"\n}",
@@ -308,7 +308,7 @@
                 "{{purchaseId}}"
               ]
             },
-            "description": "The cart, the decision with every reason, and the PayPal order."
+            "description": "The cart, the decision with every reason, and the Razorpay order."
           },
           "event": [
             {
@@ -353,7 +353,7 @@
           ]
         },
         {
-          "name": "Capture payment",
+          "name": "Confirm payment",
           "request": {
             "method": "POST",
             "header": [
@@ -363,20 +363,20 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/purchases/{{purchaseId}}/capture",
+              "raw": "{{baseUrl}}/purchases/{{purchaseId}}/confirm",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "purchases",
                 "{{purchaseId}}",
-                "capture"
+                "confirm"
               ]
             },
-            "description": "After the payer approves on PayPal (the approveUrl in the purchase), capture for the exact approved amount.",
+            "description": "After Razorpay Checkout succeeds, confirm with the payment id from the checkout handler. The API verifies the payment against Razorpay's own records (order paid, payment captured, exact amount) before the request is fulfilled; the webhook is the backstop.",
             "body": {
               "mode": "raw",
-              "raw": "{}",
+              "raw": "{\n  \"razorpayPaymentId\": \"pay_FROM_CHECKOUT\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -495,7 +495,7 @@
                 "decision"
               ]
             },
-            "description": "APPROVE or REJECT. An approval re-quotes the price and checks drift before creating the PayPal order.",
+            "description": "APPROVE or REJECT. An approval re-quotes the price and checks drift before creating the Razorpay order. Beyond the drift tolerance, the stale quote is superseded by a fresh policy decision.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"token\": \"{{approvalToken}}\",\n  \"decision\": \"REJECT\",\n  \"channel\": \"zapier\"\n}",

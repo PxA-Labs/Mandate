@@ -44,7 +44,7 @@ The API starts without provider keys, and the README's [Getting started](README.
 
 These come from [CLAUDE.md](CLAUDE.md) and [ADR 0004](docs/adr/0004-llm-has-no-tools-policy-in-code.md). A PR that breaks one of them will not be merged.
 
-1. **The LLM proposes, code decides.** LLM modules never get payment tools or credentials. Only the `payments` module calls PayPal, and only after a policy `ALLOW` or a recorded human approval. Import-boundary tests enforce this, so do not weaken them.
+1. **The LLM proposes, code decides.** LLM modules never get payment tools or credentials. Only the `payments` module calls Razorpay, and only after a policy `ALLOW` or a recorded human approval. Import-boundary tests enforce this, so do not weaken them.
 2. **Never trust LLM output for money.** The LLM returns candidate IDs and quantities. Code computes prices and totals from normalized catalog data, and every LLM output is validated against a Zod schema.
 3. **Product text is untrusted.** Quarantine it: truncate it, delimit it, and use it only in calls that have no tools.
 4. **Money is integer minor units plus an ISO currency code.** Never use floats.
@@ -112,7 +112,7 @@ Keep PRs small. CI must pass, which covers lint, typecheck, tests, CodeQL, the s
 | `packages/policy` | Deterministic policy engine |
 | `packages/llm` | Intent parser and ranker (no tools) |
 | `packages/shared` | Zod schemas, money utilities, quarantine |
-| `packages/payments` | PayPal Orders v2 sandbox client, the only PayPal caller |
+| `packages/payments` | Razorpay Orders API client (test mode), the only Razorpay caller |
 | `packages/evals` | Three-configuration attack benchmark ([README](packages/evals/README.md)) |
 | `docs/` | Architecture, UML, ER diagram, ADRs, deploy runbook |
 

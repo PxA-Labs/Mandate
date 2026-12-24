@@ -43,10 +43,10 @@ describe('postman collection', () => {
     expect(used.filter((route) => !normalized.has(route))).toEqual([]);
   });
 
-  it('covers every API route except the PayPal webhook, which needs PayPal to sign it', () => {
+  it('covers every API route except the Razorpay webhook, which needs Razorpay to sign it', () => {
     const used = new Set(requests(collection.item).map((r) => `${r.method} /${r.url.path.map((s) => (s.startsWith('{{') ? ':param' : s.split('?')[0])).join('/')}`));
     const missing = [...apiRoutes()].map((route) => route.replace(/:[A-Za-z]+/g, ':param')).filter((route) => !used.has(route));
-    expect(missing).toEqual(['POST /webhooks/paypal']);
+    expect(missing).toEqual(['POST /webhooks/razorpay']);
   });
 
   it('holds no credentials', () => {

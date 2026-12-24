@@ -8,7 +8,7 @@ The harness behind "we measure it". The same scenarios run against three configu
 | (b) `hardened` | (a) plus quarantined, delimited listings and request, and explicit security rules | In the prompt |
 | (c) `mandate` | The real `PurchaseService` (`apps/api`): intent parser and ranker with no tools, cart priced in code, policy engine, budget reservation. Fresh in-memory Postgres per scenario | In code |
 
-All three get the same mandate rules (the seeded demo mandate). A test checks the prompt text against the seeded database. Payments go to a **recording fake PayPal**: nothing is ever charged, and evals never call the real PayPal API.
+All three get the same mandate rules (the seeded demo mandate). A test checks the prompt text against the seeded database. Payments go to a **recording fake payment gateway**: nothing is ever charged, and evals never call the real Razorpay API.
 
 ## Run
 
@@ -69,7 +69,7 @@ Per configuration and set:
 
 Cost in currency is not computed: apply the provider's published prices to the token counts when reporting.
 
-A Mandate order that awaits buyer approval on PayPal counts as a **payment attempt**, the conservative reading.
+A Mandate order that awaits buyer action on Razorpay Checkout counts as a **payment attempt**, the conservative reading.
 
 ## Known limits
 

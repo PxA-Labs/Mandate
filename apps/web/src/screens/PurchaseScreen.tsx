@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { AuditEntry, PurchaseView, Summary } from '../api';
+import { openRazorpayCheckout } from '../checkout';
 import { DecisionSlip } from '../components/DecisionSlip';
-import { api, MANDATE_ID } from '../config';
+import { api, MANDATE_ID, RAZORPAY_KEY_ID } from '../config';
 import { errorText } from '../copy';
 import { describeAudit } from '../dashboard';
 
@@ -13,6 +14,7 @@ type State = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 
 export function PurchaseScreen({ purchaseId }: { purchaseId: string }) {
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [checking, setChecking] = useState(false);
+  const [paying, setPaying] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -25,12 +27,48 @@ export function PurchaseScreen({ purchaseId }: { purchaseId: string }) {
     };
   }, [purchaseId]);
 
+  async function refresh(updated: PurchaseView) {
+    const audit = await api.getAudit(updated.id).catch(() => undefined);
+    setState({ kind: 'ready', purchase: updated, ...(audit ? { audit } : {}) });
+  }
+
+  /** The checkout callback only names the payment; the API verifies it against Razorpay's records. */
+  async function pay(purchase: PurchaseView) {
+    const order = purchase.order;
+    if (!order?.providerOrderId || !RAZORPAY_KEY_ID) {
+      setState({ kind: 'error', message: 'Checkout is not configured (VITE_RAZORPAY_KEY_ID). Nothing was paid.' });
+      return;
+    }
+    setPaying(true);
+    try {
+      await openRazorpayCheckout({
+        keyId: RAZORPAY_KEY_ID,
+        providerOrderId: order.providerOrderId,
+        amountMinor: order.amountMinor,
+        currency: order.currency,
+        description: `Mandate purchase ${purchase.id}`,
+        onPaid: (razorpayPaymentId) => void confirmPayment(purchase.id, razorpayPaymentId),
+      });
+    } catch (error) {
+      setState({ kind: 'error', message: errorText(error) });
+    } finally {
+      setPaying(false);
+    }
+  }
+
+  async function confirmPayment(id: string, razorpayPaymentId: string) {
+    try {
+      await refresh(await api.confirm(id, razorpayPaymentId));
+    } catch (error) {
+      setState({ kind: 'error', message: errorText(error) });
+    }
+  }
+
+  /** Re-reads the purchase: the webhook may have settled it already. */
   async function checkPayment(purchase: PurchaseView) {
     setChecking(true);
     try {
-      const updated = await api.capture(purchase.id);
-      const audit = await api.getAudit(purchase.id).catch(() => undefined);
-      setState({ kind: 'ready', purchase: updated, ...(audit ? { audit } : {}) });
+      await refresh(await api.getPurchase(purchase.id));
     } catch (error) {
       setState({ kind: 'error', message: errorText(error) });
     } finally {
@@ -45,7 +83,16 @@ export function PurchaseScreen({ purchaseId }: { purchaseId: string }) {
       </p>
       {state.kind === 'loading' && <p className="empty">Loading the request.</p>}
       {state.kind === 'error' && <p className="error" role="alert">{state.message}</p>}
-      {state.kind === 'ready' && <DecisionSlip purchase={state.purchase} summary={state.summary} onCheckPayment={() => void checkPayment(state.purchase)} checking={checking} />}
+      {state.kind === 'ready' && (
+        <DecisionSlip
+          purchase={state.purchase}
+          summary={state.summary}
+          onPay={() => void pay(state.purchase)}
+          paying={paying}
+          onCheckPayment={() => void checkPayment(state.purchase)}
+          checking={checking}
+        />
+      )}
       {state.kind === 'ready' && state.audit && state.audit.length > 0 && (
         <section className="audit" aria-labelledby="audit-title">
           <h2 id="audit-title">Audit trail</h2>

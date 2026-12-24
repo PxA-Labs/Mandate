@@ -2,7 +2,7 @@ import type { Reason } from '@mandate/policy';
 import type { Candidate, Money, Proposal, PurchaseIntent } from '@mandate/shared';
 
 /**
- * The purchase flow depends on these interfaces, not on the LLM or PayPal directly. Real implementations:
+ * The purchase flow depends on these interfaces, not on the LLM or the payment provider directly. Real implementations:
  * intent parser (#17), catalog (#16) and ranker (#18) from packages/llm; the payment gateway from
  * modules/payments (the only module allowed to import @mandate/payments, hard rule 1).
  */
@@ -51,13 +51,29 @@ export interface Ranker {
 
 export interface GatewayOrder {
   providerOrderId: string;
-  /** PayPal's order status, e.g. PAYER_ACTION_REQUIRED or COMPLETED. */
-  status: string;
+  /**
+   * The provider's order status in Mandate's neutral vocabulary, which providers translate their own
+   * statuses into: `created` (no payment attempt yet), `attempted` (a checkout is open / payment in
+   * progress), `paid` (the payment is captured and settled).
+   */
+  status: 'created' | 'attempted' | 'paid';
+  /** The provider's own status string, kept for the audit trail. */
+  providerStatus?: string;
+  /** The provider's payment id once one exists (Razorpay `pay_...`). */
+  providerPaymentId?: string;
+  /** Where the buyer approves the order, when the provider needs a hosted page. */
   approveUrl?: string;
-  /** Sum of COMPLETED captures, when PayPal reports any. */
+  /** The amount the provider reports as taken, when it reports any. */
   capturedAmount?: Money;
-  /** A capture is PENDING: PayPal took the money but has not settled it. Not paid yet; the budget stays held. */
+  /** A capture is in flight but not settled yet: committed, not paid; the budget stays held. */
   capturePending?: true;
+}
+
+/** Provider-neutral notes carried on a provider order for reconciliation and audit. */
+export interface OrderNotes {
+  requestId: string;
+  quoteId: string;
+  policyDecisionId: string;
 }
 
 export type GatewayFailureKind = 'UNKNOWN_OUTCOME' | 'REJECTED';
@@ -75,11 +91,50 @@ export class GatewayError extends Error {
   }
 }
 
+export interface CreateOrderInput {
+  amount: Money;
+  /** Unique per provider: replays must reuse the existing order, never double-create (hard rule 5). */
+  idempotencyKey: string;
+  /** The policy decision (or its approval) that authorizes this order. */
+  reference: string;
+  description?: string;
+  /** Free-form provider notes: {requestId, quoteId, policyDecisionId} link the order back to Mandate. */
+  notes?: Readonly<OrderNotes>;
+}
+
+export interface CaptureOrSettleInput {
+  providerOrderId: string;
+  /** The provider's payment id, when the caller knows one (e.g. a checkout callback). */
+  providerPaymentId?: string;
+  idempotencyKey: string;
+  expected: Money;
+}
+
+export interface RefundInput {
+  providerOrderId: string;
+  providerPaymentId: string;
+  amount: Money;
+  idempotencyKey: string;
+}
+
 export interface PaymentGateway {
-  createOrder(input: { amount: Money; idempotencyKey: string; reference: string; description: string }): Promise<GatewayOrder>;
-  captureOrder(providerOrderId: string, idempotencyKey: string, expected: Money): Promise<GatewayOrder>;
+  createOrder(input: CreateOrderInput): Promise<GatewayOrder>;
+  /**
+   * Finishes a payment from the provider's own records. A manual-capture provider captures here; an
+   * auto-capture provider (Razorpay) verifies the captured payment and settles. The caller never
+   * trusts a client callback for money state: the provider's response decides.
+   */
+  captureOrSettle(input: CaptureOrSettleInput): Promise<GatewayOrder>;
   /** Read-only and authoritative: reconciliation trusts this, never a webhook payload. */
-  getOrder(providerOrderId: string): Promise<GatewayOrder>;
-  /** Throws when PayPal cannot be asked, so the webhook is answered non-2xx and redelivered. */
-  verifyWebhook(headers: Readonly<Record<string, string | string[] | undefined>>, event: unknown): Promise<boolean>;
+  reconcile(providerOrderId: string): Promise<GatewayOrder>;
+  /**
+   * Not wired into the purchase flow yet. Providers implement a typed stub so the contract is
+   * explicit: refunding through any other path would skip the audit trail.
+   */
+  refund(input: RefundInput): Promise<{ providerRefundId: string }>;
+  /**
+   * Verifies a webhook delivery against its raw body. Throws when verification cannot be performed,
+   * so the caller answers non-2xx and the provider redelivers.
+   */
+  verifyWebhook(headers: Readonly<Record<string, string | string[] | undefined>>, rawBody: string): Promise<boolean>;
 }

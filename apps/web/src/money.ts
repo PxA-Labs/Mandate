@@ -30,7 +30,8 @@ export function formatMoney(minor: number, currency: string): string {
  */
 export function parseMoneyInput(text: string, currency: string): number | null {
   const exponent = currencyExponent(currency);
-  const cleaned = text.trim().replace(/^\$/, '').replace(/,/g, '');
+  // \u20B9 is the rupee sign, kept escaped so the source stays ASCII.
+  const cleaned = text.trim().replace(/^[$\u20B9]/, '').replace(/,/g, '');
   const pattern = exponent === 0 ? /^(\d{1,15})$/ : new RegExp(`^(\\d{1,15})(?:\\.(\\d{0,${exponent}}))?$`);
   const match = pattern.exec(cleaned);
   if (!match) return null;

@@ -37,6 +37,11 @@ const ApprovalDecisionSchema = z.strictObject({
 
 const ApprovalPreviewSchema = z.strictObject({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
 
+// The checkout callback names the payment; only the provider's own records decide what is settled.
+const ConfirmBodySchema = z.strictObject({
+  razorpayPaymentId: z.string().regex(/^pay_[A-Za-z0-9]{1,64}$/),
+});
+
 function sendPurchaseError(error: unknown, request: FastifyRequest, reply: FastifyReply): FastifyReply {
   if (!(error instanceof PurchaseError)) throw error;
   return reply.status(STATUS[error.code]).send({ error: error.code, message: 'Request rejected', requestId: request.id });
@@ -111,12 +116,14 @@ export function purchaseRoutes(service: PurchaseService, guard: PurchaseGuard) {
       }
     });
 
-    app.post('/purchases/:purchaseId/capture', async (request, reply) => {
+    app.post('/purchases/:purchaseId/confirm', async (request, reply) => {
       const off = switchedOff(request, reply);
       if (off) return off;
       const { purchaseId } = parseRequest(PurchaseParamsSchema, request.params);
+      const body = parseRequest(ConfirmBodySchema, request.body);
       try {
-        return await reply.send(await service.capture(purchaseId));
+        // The Razorpay Checkout handler's payment id is a lookup hint; settle() verifies the provider's records.
+        return await reply.send(await service.settle(purchaseId, body.razorpayPaymentId));
       } catch (error) {
         return sendPurchaseError(error, request, reply);
       }

@@ -13,8 +13,8 @@ Where the recommended default is kept but the author disagrees, a **Dissent** no
 | Layer | Choice | Why | Alternatives | Risk |
 |---|---|---|---|---|
 | **Language** | TypeScript (strict) | One language for API, SPA, policy, evals. Zod schemas and domain types are shared, not duplicated across a language boundary | Python API with a TS frontend; Go API | Type-level safety is not runtime safety — every boundary still needs Zod validation |
-| **Runtime** | Node LTS | Broad library support for PayPal, Channel3 and Elastic clients; matches Render's defaults | Bun, Deno | A library with a native dependency could misbehave on an unusual runtime; LTS avoids that class of problem entirely |
-| **Monorepo** | pnpm workspaces | Enforces the module boundaries the architecture depends on: `packages/llm` simply does not depend on the PayPal client, so it cannot call it. Checkable in CI | npm workspaces, Turborepo, separate repos | Workspace protocol and hoisting quirks cost an hour or two early. Separate repos would cost far more |
+| **Runtime** | Node LTS | Broad library support for payment and search clients; matches Render's defaults | Bun, Deno | A library with a native dependency could misbehave on an unusual runtime; LTS avoids that class of problem entirely |
+| **Monorepo** | pnpm workspaces | Enforces the module boundaries the architecture depends on: `packages/llm` simply does not depend on the payments client, so it cannot call it. Checkable in CI | npm workspaces, Turborepo, separate repos | Workspace protocol and hoisting quirks cost an hour or two early. Separate repos would cost far more |
 | **API framework** | Fastify + Zod | Fast, small, first-class schema validation at the route boundary, good TypeScript ergonomics | Express, NestJS, Hono | Fewer copy-paste answers than Express. NestJS brings DI and decorators we do not need at this size |
 | **Validation** | Zod, in `packages/shared` | One schema per contract, reused at the HTTP boundary, the LLM output boundary and the webhook boundary. LLM structured output validates against the same schemas | io-ts, Valibot, JSON Schema + Ajv | None material |
 | **Database** | Postgres | Transactions, row locking, `jsonb`, unique constraints — the exact primitives the budget reservation and dedupe designs rely on | MySQL, SQLite, a document store | Managed-plan limits on Render are `VERIFY` |
@@ -31,7 +31,7 @@ Where the recommended default is kept but the author disagrees, a **Dissent** no
 | **Local environment** | Docker Compose: Postgres, Elasticsearch | A stranger runs `docker compose up -d && pnpm dev` — the Gate 3 test | Local installs, cloud-only development | Elasticsearch is heavy on a laptop. See §2 |
 | **Deployment** | Render: static site, web service, worker, managed Postgres | Sponsor-core; one platform for all four pieces; straightforward environment-variable config | Fly.io, Railway, Vercel + Neon | Free-plan limits (Postgres expires 30 days after creation, services sleep after 15 minutes idle) are in [deploy.md](deploy.md#known-limits). Storage and connection limits: `VERIFY` |
 | **API docs / collection** | Postman collection in the repo | Sponsor-supporting; gives judges a way to exercise the API directly | OpenAPI only | Keeping the collection in step with the code |
-| **PayPal integration** | PayPal Agent Toolkit / MCP, called only from the `payments` module | Stage 1 is pass/fail on real PayPal API use | Direct REST calls | Autonomous capture works in sandbox ([spike-results.md](spike-results.md)); `VERIFY` the exact idempotency header name, and whether remote MCP commerce tools work in sandbox |
+| **Razorpay integration** | Razorpay Orders API (test mode), a thin REST client with an injected `fetch`, called only from the `payments` module | Orders, Checkout verification, webhooks, reconciliation | The official `razorpay` SDK | Receipt = idempotency key (fetch-before-create, re-fetch on a duplicate race); webhooks verified with HMAC-SHA256 over the raw body before parsing. `VERIFY` the live duplicate-receipt error shape |
 
 ## 2. Dissent notes
 
@@ -90,9 +90,9 @@ Pinned versions are decided at scaffold time and recorded here then, against the
 | # | Item |
 |---|---|
 | 1 | Render database plan limits: storage, connection count, backup and retention policy |
-| 2 | The exact PayPal idempotency request header name and its semantics on retry |
+| 2 | The exact live error shape for a duplicate `receipt` (the client already re-fetches by receipt on a race, never double-creates) |
 | 3 | ~~Whether autonomous capture via a saved or vaulted payment method works in sandbox~~ Answered: yes in sandbox, see [spike-results.md](spike-results.md). Live still needs PayPal's approval for reference transactions |
-| 4 | Whether PayPal's remote MCP commerce tools work in sandbox |
+| 4 | Whether unpaid Razorpay orders auto-expire at the provider (`VERIFY`); the expiry sweep cancels them and records it either way |
 | 5 | The AG Studio boilerplate's React and build-tool versions and project layout |
 | 6 | How AG Grid and Elastic handle trials that expire before judging ends Dec 15 |
 

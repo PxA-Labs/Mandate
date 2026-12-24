@@ -7,7 +7,7 @@ const REQUEST: ApprovalRequest = {
   purchaseId: '00000000-0000-4000-8000-0000000000a1',
   token: 'T'.repeat(43),
   expiresAt: new Date('2026-11-06T10:00:00Z'),
-  amount: { amountMinor: 32_399, currency: 'USD' },
+  amount: { amountMinor: 32_399, currency: 'INR' },
   reasons: [{ code: 'THRESHOLD_EXCEEDED', message: 'The cart total is at or above the approval threshold.', ruleId: 'mandate.approval_threshold', severity: 'REVIEW' }],
 };
 const CONFIG = { webhookUrl: 'https://hooks.zapier.com/hooks/catch/1/abc/', webAppUrl: 'https://web.example/' };
@@ -47,8 +47,8 @@ describe('approvalPayload', () => {
       approvalId: REQUEST.approvalId,
       purchaseId: REQUEST.purchaseId,
       amountMinor: 32_399,
-      currency: 'USD',
-      amountDisplay: '$323.99',
+      currency: 'INR',
+      amountDisplay: '\u20B9323.99',
       expiresAt: '2026-11-06T10:00:00.000Z',
       reasons: [{ code: 'THRESHOLD_EXCEEDED', message: 'The cart total is at or above the approval threshold.' }],
       reviewUrl: `https://web.example/#/approve/${'T'.repeat(43)}`,

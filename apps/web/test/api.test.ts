@@ -63,11 +63,13 @@ describe('MandateApi', () => {
     ]);
   });
 
-  it('captures and patches with the right method and body', async () => {
+  it('confirms a checkout payment and patches with the right method and body', async () => {
     const fetch = respond(200, PURCHASE);
     const api = new MandateApi('http://api.example', fetch);
-    await api.capture(PURCHASE.id);
+    await api.confirm(PURCHASE.id, 'pay_CONFIRM1');
+    expect(fetch.mock.calls[0]?.[0]).toBe(`http://api.example/purchases/${PURCHASE.id}/confirm`);
     expect(fetch.mock.calls[0]?.[1]?.method).toBe('POST');
+    expect(JSON.parse(fetch.mock.calls[0]?.[1]?.body as string)).toEqual({ razorpayPaymentId: 'pay_CONFIRM1' });
     const mandateFetch = respond(404, { error: 'MANDATE_NOT_FOUND' });
     await expect(new MandateApi('http://api.example', mandateFetch).updateMandate(MANDATE, MANDATE, { budgetMinor: 1 })).rejects.toMatchObject({ status: 404 });
     expect(JSON.parse(mandateFetch.mock.calls[0]?.[1]?.body as string)).toEqual({ actorUserId: MANDATE, budgetMinor: 1 });

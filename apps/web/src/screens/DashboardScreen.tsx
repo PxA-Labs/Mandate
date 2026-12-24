@@ -39,8 +39,8 @@ const STATUS_WORD: Record<string, string> = {
   PENDING_APPROVAL: 'Waiting for approval',
   NEEDS_CLARIFICATION: 'Needs detail',
   NO_MATCH: 'No match',
-  PAYMENT_PENDING: 'Awaiting PayPal',
-  UNKNOWN_OUTCOME: 'Checking PayPal',
+  PAYMENT_PENDING: 'Awaiting payment',
+  UNKNOWN_OUTCOME: 'Checking payment',
   CAPTURED: 'Paid',
 };
 
