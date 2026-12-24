@@ -10,8 +10,8 @@ export const STATUS_TEXT: Record<string, string> = {
   PENDING_APPROVAL: 'Sent to the approver. Nothing is paid until they approve.',
   REJECTED: 'The approver rejected this request.',
   EXPIRED: 'The approval window closed before anyone decided.',
-  PAYMENT_PENDING: 'Allowed. Finish the payment on PayPal.',
-  UNKNOWN_OUTCOME: 'PayPal has not confirmed the payment yet. It is being checked.',
+  PAYMENT_PENDING: 'Allowed. Pay it with Razorpay Checkout.',
+  UNKNOWN_OUTCOME: 'Razorpay has not confirmed the payment yet. It is being checked.',
   CAPTURED: 'Paid.',
   FAILED: 'Stopped before anything was paid.',
 };
@@ -26,7 +26,7 @@ const FAILURE_TEXT: Record<string, string> = {
   MIXED_CURRENCY: 'The products were priced in different currencies. Ask for them separately.',
   OVERFLOW: 'The total was too large to compute safely.',
   EXPIRED: 'The approval window closed.',
-  PAYPAL_VOIDED: 'PayPal voided the order. The budget hold was released.',
+  RAZORPAY_UNAVAILABLE: 'Razorpay did not answer. Nothing was paid; ask again in a minute.',
   INTERNAL: 'Something went wrong on our side. Nothing was paid.',
 };
 

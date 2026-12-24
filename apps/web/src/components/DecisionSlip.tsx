@@ -5,6 +5,10 @@ import { formatMoney } from '../money';
 interface Props {
   purchase: PurchaseView;
   summary?: Summary | undefined;
+  /** Opens Razorpay Checkout for the provider order, when the buyer still has to pay. */
+  onPay?: (() => void) | undefined;
+  paying?: boolean;
+  /** Re-reads the purchase; the webhook may have settled it already. */
   onCheckPayment?: (() => void) | undefined;
   checking?: boolean;
 }
@@ -15,10 +19,10 @@ const STAMP_CLASS: Record<string, string> = { ALLOW: 'stamp--allow', NEEDS_APPRO
  * The purchase slip: what was asked, what the agent priced, and the mandate's decision stamped across it.
  * Every reason the policy engine gave is listed; titles and messages render as text only.
  */
-export function DecisionSlip({ purchase, summary, onCheckPayment, checking = false }: Props) {
+export function DecisionSlip({ purchase, summary, onPay, paying = false, onCheckPayment, checking = false }: Props) {
   const { decision, cart, order } = purchase;
   const headline = purchase.status === 'FAILED' ? failureText(purchase.failureCode) : (STATUS_TEXT[purchase.status] ?? purchase.status);
-  const currency = cart?.currency ?? decision?.evaluatedTotal.currency ?? summary?.currency ?? 'USD';
+  const currency = cart?.currency ?? decision?.evaluatedTotal.currency ?? summary?.currency ?? 'INR';
 
   return (
     <article className="slip" aria-live="polite">
@@ -95,13 +99,13 @@ export function DecisionSlip({ purchase, summary, onCheckPayment, checking = fal
       {order && (
         <section className="slip__section slip__pay">
           <p>
-            PayPal order <code>{order.id}</code>: {order.providerStatus ?? order.state}
+            Razorpay order <code>{order.providerOrderId ?? order.id}</code>: {order.providerStatus ?? order.state}
           </p>
           <div className="actions">
-            {order.approveUrl && (
-              <a className="button button--primary" href={order.approveUrl} target="_blank" rel="noopener noreferrer">
-                Pay on PayPal (sandbox)
-              </a>
+            {onPay && order.providerOrderId && purchase.status === 'PAYMENT_PENDING' && (
+              <button type="button" className="button button--primary" onClick={onPay} disabled={paying}>
+                {paying ? 'Opening checkout' : `Pay ${formatMoney(order.amountMinor, order.currency)} (test mode)`}
+              </button>
             )}
             {onCheckPayment && purchase.status === 'PAYMENT_PENDING' && (
               <button type="button" className="button" onClick={onCheckPayment} disabled={checking}>
@@ -109,6 +113,7 @@ export function DecisionSlip({ purchase, summary, onCheckPayment, checking = fal
               </button>
             )}
           </div>
+          <p className="fine">The API verifies every payment against Razorpay's own records before a request is fulfilled.</p>
         </section>
       )}
 

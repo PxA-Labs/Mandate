@@ -864,12 +864,12 @@ describe('purchase routes', () => {
     expect(replay.statusCode).toBe(200);
 
     expect((await app.inject({ method: 'GET', url: `/purchases/${id}` })).json()).toMatchObject({ status: 'PAYMENT_PENDING' });
-    expect((await app.inject({ method: 'POST', url: `/purchases/${id}/capture` })).json()).toMatchObject({ status: 'CAPTURED' });
+    expect((await app.inject({ method: 'POST', url: `/purchases/${id}/confirm`, payload: { razorpayPaymentId: 'pay_CONFIRM1' } })).json()).toMatchObject({ status: 'CAPTURED' });
   });
 
   it.each([
     ['GET', '/purchases/00000000-0000-4000-8000-0000000000ff', undefined, 404, 'NOT_FOUND'],
-    ['POST', '/purchases/00000000-0000-4000-8000-0000000000ff/capture', undefined, 404, 'NOT_FOUND'],
+    ['POST', '/purchases/00000000-0000-4000-8000-0000000000ff/confirm', { razorpayPaymentId: 'pay_CONFIRM1' }, 404, 'NOT_FOUND'],
     ['GET', '/purchases/not-a-uuid', undefined, 400, 'BAD_REQUEST'],
     ['POST', `/mandates/${DEMO_IDS.mandate}/purchases`, { requesterUserId: DEMO_IDS.requester, text: 'x', requestKey: 'short' }, 400, 'BAD_REQUEST'],
     ['POST', '/mandates/00000000-0000-4000-8000-0000000000ff/purchases', { requesterUserId: DEMO_IDS.requester, text: 'x', requestKey: 'http-unknown-mandate' }, 404, 'MANDATE_NOT_FOUND'],

@@ -87,17 +87,19 @@ const ACTIONS: Record<string, string> = {
   'approval.approved': 'Approved',
   'approval.rejected': 'Rejected',
   'approval.expired': 'Approval expired',
-  'payment.order_created': 'PayPal order created',
+  'payment.order_created': 'Razorpay order created',
   'payment.captured': 'Payment captured',
   'payment.failed': 'Payment failed',
   'payment.unknown_outcome': 'Payment outcome unknown',
-  'payment.amount_mismatch': 'PayPal amount did not match',
+  'payment.amount_mismatch': 'Razorpay amount did not match',
   'payment.price_drift': 'Price changed before payment',
-  'payment.voided': 'PayPal voided the order',
   'payment.expired': 'Payment window expired',
+  'payment.order_cancelled': 'Unpaid Razorpay order cancelled',
+  'policy.superseded': 'Quote superseded by a fresh price',
+  'approval.re_escalated': 'Approver asked again (one fresh round)',
 };
 
-const ACTORS: Record<string, string> = { user: 'Person', agent: 'Agent', system: 'Mandate', webhook: 'PayPal' };
+const ACTORS: Record<string, string> = { user: 'Person', agent: 'Agent', system: 'Mandate', webhook: 'Razorpay' };
 
 export function describeAudit(entry: AuditEntry): { what: string; who: string } {
   return { what: ACTIONS[entry.action] ?? entry.action, who: ACTORS[entry.actorType] ?? entry.actorType };

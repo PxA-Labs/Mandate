@@ -47,7 +47,7 @@ function stubPurchases() {
     get: () => Promise.resolve({ id: 'p-1', mandateId: MANDATE, status: 'QUOTED' }),
     previewApproval: () => Promise.reject(new PurchaseError('APPROVAL_NOT_FOUND')),
     decideApproval: () => Promise.reject(new PurchaseError('APPROVAL_NOT_FOUND')),
-    settle: () => Promise.reject(new PurchaseError('INVALID_STATE')),
+    settle: () => Promise.reject(new PurchaseError('PAYMENT_NOT_CAPTURABLE')),
   } as unknown as PurchaseService;
   return { service, finishAll: () => pending.splice(0).forEach((resolve) => resolve()), submitted: () => submitted };
 }
@@ -157,19 +157,19 @@ describe('route buckets', () => {
     ['POST', '/mandates/:mandateId/purchases', ['global', 'purchase']],
     ['POST', '/approvals/preview', ['global', 'approval']],
     ['POST', '/approvals/decision', ['global', 'approval']],
-    ['POST', '/purchases/:purchaseId/capture', ['global', 'capture']],
+    ['POST', '/purchases/:purchaseId/confirm', ['global', 'confirm']],
     ['GET', '/mandates/:mandateId', ['global']],
     ['GET', undefined, ['global']],
   ])('%s %s -> %j', (method, url, buckets) => {
     expect(bucketsFor(method, url)).toEqual(buckets);
   });
 
-  it('gives capture its own strict bucket, 10 per minute by default (finding 6)', async () => {
-    expect(RATE_LIMITS.capture).toBe(10);
-    const a = await app({ purchases: stubPurchases().service, protection: { limits: { capture: 1 } } });
-    const capture = () => post(a, '/purchases/00000000-0000-4000-8000-000000000001/capture', {});
-    expect((await capture()).statusCode).toBe(409);
-    const limited = await capture();
+  it('gives confirm its own strict bucket, 10 per minute by default (finding 6)', async () => {
+    expect(RATE_LIMITS.confirm).toBe(10);
+    const a = await app({ purchases: stubPurchases().service, protection: { limits: { confirm: 1 } } });
+    const confirm = () => post(a, '/purchases/00000000-0000-4000-8000-000000000001/confirm', { razorpayPaymentId: 'pay_TEST1' });
+    expect((await confirm()).statusCode).toBe(409);
+    const limited = await confirm();
     expect(limited.statusCode).toBe(429);
     expect(limited.json()).toMatchObject({ error: 'RATE_LIMITED' });
   });
@@ -321,7 +321,7 @@ describe('PURCHASES_ENABLED kill switch', () => {
     const off = [
       await post(a, `/mandates/${MANDATE}/purchases`, submitBody()),
       await post(a, '/approvals/decision', { token: 'a'.repeat(43), decision: 'APPROVE' }),
-      await post(a, '/purchases/00000000-0000-4000-8000-000000000001/capture', {}),
+      await post(a, '/purchases/00000000-0000-4000-8000-000000000001/confirm', { razorpayPaymentId: 'pay_KS1' }),
     ];
     for (const response of off) {
       expect(response.statusCode).toBe(503);

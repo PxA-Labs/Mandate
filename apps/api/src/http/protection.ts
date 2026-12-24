@@ -8,10 +8,10 @@ import type { ErrorBody } from './errors.js';
 // Abuse protection for the public API (#62): per-IP rate limits, a daily cap and a concurrency limit on requests
 // that call the LLM, and the PURCHASES_ENABLED kill switch. Rejections are counted and logged without request data.
 
-export type Bucket = 'global' | 'purchase' | 'approval' | 'capture' | 'webhook';
+export type Bucket = 'global' | 'purchase' | 'approval' | 'confirm' | 'webhook';
 
 /** Requests per minute per client IP. Approval links get a strict budget to slow token guessing. */
-export const RATE_LIMITS: Readonly<Record<Bucket, number>> = { global: 120, approval: 10, capture: 10, purchase: 5, webhook: 600 };
+export const RATE_LIMITS: Readonly<Record<Bucket, number>> = { global: 120, approval: 10, confirm: 10, purchase: 5, webhook: 600 };
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
@@ -31,8 +31,8 @@ export const ROUTE_BUCKETS: Readonly<Record<string, readonly Bucket[]>> = {
   'POST /mandates/:mandateId/purchases': ['global', 'purchase'],
   'POST /approvals/preview': ['global', 'approval'],
   'POST /approvals/decision': ['global', 'approval'],
-  // Settle reads the provider and writes an order event even when refused.
-  'POST /purchases/:purchaseId/capture': ['global', 'capture'],
+  // Confirm reads the provider and writes an order event even when refused.
+  'POST /purchases/:purchaseId/confirm': ['global', 'confirm'],
   'GET /purchases/:purchaseId': ['global'],
   'GET /purchases/:purchaseId/audit': ['global'],
   'GET /mandates/:mandateId': ['global'],

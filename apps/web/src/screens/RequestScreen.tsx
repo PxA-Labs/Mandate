@@ -1,13 +1,14 @@
 import { type FormEvent, useState } from 'react';
 import { newRequestKey, type PurchaseView, type Summary } from '../api';
+import { openRazorpayCheckout } from '../checkout';
 import { DecisionSlip } from '../components/DecisionSlip';
-import { api, MANDATE_ID } from '../config';
+import { api, MANDATE_ID, RAZORPAY_KEY_ID } from '../config';
 import { errorText } from '../copy';
 
 const EXAMPLES = [
   'Two sets of whiteboard markers for the club room.',
   'A 27-inch monitor, a conference speakerphone and a wireless keyboard for the design station.',
-  'Buy one 100 USD digital gift card for the raffle.',
+  'Buy one 100 INR digital gift card for the raffle.',
 ];
 
 type State =
@@ -36,16 +37,46 @@ export function RequestScreen({ requesterId }: { requesterId: string }) {
     }
   }
 
+  /** Re-reads the purchase: the webhook settles it even if the buyer never returns to this page. */
   async function checkPayment(purchase: PurchaseView) {
     setChecking(true);
     try {
-      const updated = await api.capture(purchase.id);
-      const summary = await api.getSummary(MANDATE_ID).catch(() => undefined);
+      const [updated, summary] = await Promise.all([api.getPurchase(purchase.id), api.getSummary(MANDATE_ID).catch(() => undefined)]);
       setState({ kind: 'done', purchase: updated, ...(summary ? { summary } : {}) });
     } catch (error) {
       setState({ kind: 'error', message: errorText(error) });
     } finally {
       setChecking(false);
+    }
+  }
+
+  /** Opens Razorpay Checkout; the API then verifies the payment against Razorpay's own records. */
+  async function pay(purchase: PurchaseView) {
+    const order = purchase.order;
+    if (!order?.providerOrderId || !RAZORPAY_KEY_ID) {
+      setState({ kind: 'error', message: 'Checkout is not configured (VITE_RAZORPAY_KEY_ID). Nothing was paid.' });
+      return;
+    }
+    try {
+      await openRazorpayCheckout({
+        keyId: RAZORPAY_KEY_ID,
+        providerOrderId: order.providerOrderId,
+        amountMinor: order.amountMinor,
+        currency: order.currency,
+        description: `Mandate purchase ${purchase.id}`,
+        onPaid: (razorpayPaymentId) => void confirmPayment(purchase.id, razorpayPaymentId),
+      });
+    } catch (error) {
+      setState({ kind: 'error', message: errorText(error) });
+    }
+  }
+
+  async function confirmPayment(id: string, razorpayPaymentId: string) {
+    try {
+      const [updated, summary] = await Promise.all([api.confirm(id, razorpayPaymentId), api.getSummary(MANDATE_ID).catch(() => undefined)]);
+      setState({ kind: 'done', purchase: updated, ...(summary ? { summary } : {}) });
+    } catch (error) {
+      setState({ kind: 'error', message: errorText(error) });
     }
   }
 
@@ -101,7 +132,13 @@ export function RequestScreen({ requesterId }: { requesterId: string }) {
           </p>
         )}
         {state.kind === 'done' && (
-          <DecisionSlip purchase={state.purchase} summary={state.summary} onCheckPayment={() => void checkPayment(state.purchase)} checking={checking} />
+          <DecisionSlip
+            purchase={state.purchase}
+            summary={state.summary}
+            onPay={() => void pay(state.purchase)}
+            onCheckPayment={() => void checkPayment(state.purchase)}
+            checking={checking}
+          />
         )}
       </section>
     </div>

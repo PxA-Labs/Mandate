@@ -24,7 +24,19 @@ export const PurchaseViewSchema = z.object({
     })
     .optional(),
   decision: z.object({ outcome: z.enum(['ALLOW', 'NEEDS_APPROVAL', 'DENY']), reasons: z.array(ReasonSchema), policyVersion: z.string(), evaluatedTotal: MoneySchema }).optional(),
-  order: z.object({ id: z.string(), state: z.string(), providerStatus: z.string().optional(), approveUrl: z.url().optional() }).optional(),
+  order: z
+    .object({
+      id: z.string(),
+      state: z.string(),
+      providerStatus: z.string().optional(),
+      /** The Razorpay order id (order_...), once the order exists. Checkout opens from it. */
+      providerOrderId: z.string().optional(),
+      /** The Razorpay payment id (pay_...), once captured. */
+      providerPaymentId: z.string().optional(),
+      amountMinor: z.int(),
+      currency: z.string(),
+    })
+    .optional(),
 });
 export type PurchaseView = z.infer<typeof PurchaseViewSchema>;
 
@@ -155,8 +167,12 @@ export class MandateApi {
     return this.#call(PurchaseViewSchema, `/purchases/${purchaseId}`);
   }
 
-  capture(purchaseId: string): Promise<PurchaseView> {
-    return this.#call(PurchaseViewSchema, `/purchases/${purchaseId}/capture`, { method: 'POST', body: '{}' });
+  /**
+   * Confirms a checkout payment. The payment id is only a lookup hint: the API settles from Razorpay's own
+   * records, and the webhook is the backstop if this call never arrives.
+   */
+  confirm(purchaseId: string, razorpayPaymentId: string): Promise<PurchaseView> {
+    return this.#call(PurchaseViewSchema, `/purchases/${purchaseId}/confirm`, { method: 'POST', body: JSON.stringify({ razorpayPaymentId }) });
   }
 
   getMandate(mandateId: string): Promise<MandateView> {
