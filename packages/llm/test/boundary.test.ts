@@ -35,6 +35,8 @@ describe('import boundary checker (fixtures)', () => {
   it.each([
     ['a PayPal SDK', "import { Orders } from '@paypal/paypal-server-sdk';"],
     ['an unscoped PayPal package', "const pp = require('paypal-rest-sdk');"],
+    ['a Razorpay SDK', "import { Razorpay } from 'razorpay';"],
+    ['an unscoped Razorpay package', "const rzp = require('razorpay/dist/utils/');"],
     ['the payments app by relative path', "const p = await import('../../../apps/api/src/payments.js');"],
     ['the policy engine by path', "export * from 'packages/policy';"],
     ['the policy engine by name', "import { evaluate } from '@mandate/policy';"],
@@ -69,6 +71,7 @@ describe('import boundary checker (fixtures)', () => {
     expect(findForbiddenDependencies({ dependencies: { zod: '1', '@paypal/agent-toolkit': '1' } })).toEqual([
       'dependencies: @paypal/agent-toolkit',
     ]);
+    expect(findForbiddenDependencies({ dependencies: { zod: '1', razorpay: '1' } })).toEqual(['dependencies: razorpay']);
     expect(findForbiddenDependencies({ peerDependencies: { zod: '1' } })).toEqual(['peerDependencies: zod']);
     expect(findForbiddenDependencies({ dependencies: 'zod' })).toEqual(['dependencies is not an object']);
   });

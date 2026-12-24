@@ -519,6 +519,24 @@ describe('approvals', () => {
     expect(sent).toHaveLength(2);
   });
 
+  it('a second expired approval is terminal: no third round, the request ends EXPIRED and the budget is released', async () => {
+    const { view, token, setup, payments, sent } = await pendingApproval();
+    const late = service({ ...setup, now: () => new Date(NOW.getTime() + RESERVATION_TTL_MS) }, payments).svc;
+    await expect(late.decideApproval(token, 'APPROVE', 'email')).rejects.toMatchObject({ code: 'APPROVAL_EXPIRED' });
+    expect(sent).toHaveLength(2);
+    const freshToken = sent[1]?.token ?? '';
+    const later = service({ ...setup, now: () => new Date(NOW.getTime() + 2 * RESERVATION_TTL_MS + 1) }, payments).svc;
+    await expect(later.decideApproval(freshToken, 'APPROVE', 'email')).rejects.toMatchObject({ code: 'APPROVAL_EXPIRED' });
+    // Terminal: no third link, no third round; the request and its hold are closed for good.
+    expect(sent).toHaveLength(2);
+    expect((await later.get(view.id)).status).toBe('EXPIRED');
+    expect(await count("SELECT count(*) AS n FROM approval WHERE purchase_request_id = $1 AND status = 'PENDING'", [view.id])).toBe(0);
+    expect(await count('SELECT count(*) AS n FROM policy_decision WHERE purchase_request_id = $1 AND supersedes_decision_id IS NOT NULL', [view.id])).toBe(1);
+    expect(await reservationState(view.id)).toBe('RELEASED');
+    expect(payments.creates).toEqual([]);
+    await expect(later.decideApproval(freshToken, 'APPROVE', 'email')).rejects.toMatchObject({ code: 'APPROVAL_ALREADY_DECIDED' });
+  });
+
   const prices = (entries: [string, number][]) => () => Promise.resolve(new Map<string, Money>(entries.map(([id, amountMinor]) => [id, { amountMinor, currency: 'INR' }])));
 
   it('re-quotes before paying: a rise within tolerance pays the approved amount', async () => {
@@ -541,6 +559,54 @@ describe('approvals', () => {
     expect(fresh.decision?.reasons.map((r) => r.code)).toEqual(['THRESHOLD_EXCEEDED']);
     expect(await count('SELECT count(*) AS n FROM cart WHERE purchase_request_id = $1', [view.id])).toBe(2);
     expect(await reservationState(view.id)).toBe('HELD');
+  });
+
+  it('never auto-pays above the approved amount: a fresh total the engine alone would ALLOW still goes to a human', async () => {
+    const mandateId = await newMandate();
+    const desk = candidate(70, 15_000);
+    const chair = candidate(71, 15_000);
+    const lamp = candidate(72, 15_000);
+    const sent: ApprovalRequest[] = [];
+    const notifier: ApprovalNotifier = { notify: (r) => { sent.push(r); return Promise.resolve(); } };
+    // A first request holds 30,000, which pushes a second 15,000 request over the 30,000 threshold.
+    const first = service({ products: [product(desk), product(chair)], proposal: propose([desk.id, 1], [chair.id, 1]), notifier });
+    expect((await submit(first.svc, mandateId)).view.status).toBe('PENDING_APPROVAL');
+    const second = service({ products: [product(lamp)], proposal: propose([lamp.id, 1]), notifier });
+    const { view } = await submit(second.svc, mandateId);
+    expect(view.status).toBe('PENDING_APPROVAL');
+    // The first request is rejected, releasing its hold: the fresh quote then sits under the threshold on its own.
+    await first.svc.decideApproval(sent[0]?.token ?? '', 'REJECT', 'email');
+    const payments = new FakePayments();
+    const requoted = service(
+      { products: [product(lamp)], proposal: propose([lamp.id, 1]), notifier, requote: prices([['sku-72', 15_500]]) },
+      payments,
+    ).svc;
+    const superseded = await requoted.decideApproval(sent[1]?.token ?? '', 'APPROVE', 'email');
+    // The engine alone returns ALLOW for 15,500 (nothing else is violated any more); the human approved
+    // 15,000, so the invariant forces a fresh NEEDS_APPROVAL with PRICE_DRIFT instead of paying more.
+    expect(superseded).toMatchObject({ status: 'PENDING_APPROVAL' });
+    expect(payments.creates).toEqual([]);
+    expect(sent).toHaveLength(3);
+    const fresh = await requoted.get(view.id);
+    expect(fresh.decision).toMatchObject({ outcome: 'NEEDS_APPROVAL', evaluatedTotal: { amountMinor: 15_500, currency: 'INR' } });
+    // WITHIN_MANDATE is the engine saying ALLOW on its own; only the PRICE_DRIFT invariant sends it to a human.
+    expect(fresh.decision?.reasons.map((r) => r.code)).toEqual(['WITHIN_MANDATE', 'PRICE_DRIFT']);
+    expect(await count('SELECT count(*) AS n FROM policy_decision WHERE purchase_request_id = $1 AND supersedes_decision_id IS NOT NULL', [view.id])).toBe(1);
+    expect(await reservationState(view.id)).toBe('HELD');
+  });
+
+  it('a rise the fresh evaluation denies (over budget) ends the request DENIED, with the hold released and nothing paid', async () => {
+    const { svc, view, token, payments, mandateId, sent } = await pendingApproval({ requote: prices([['sku-40', 60_000], ['sku-41', 60_000]]) });
+    const denied = await svc.decideApproval(token, 'APPROVE', 'email');
+    // The fresh 120,000 total no longer fits the 100,000 budget: the superseding decision is a DENY.
+    expect(denied).toMatchObject({ status: 'DENIED' });
+    expect(payments.creates).toEqual([]);
+    expect(sent).toHaveLength(1);
+    const fresh = await svc.get(view.id);
+    expect(fresh.decision).toMatchObject({ outcome: 'DENY', evaluatedTotal: { amountMinor: 120_000, currency: 'INR' } });
+    expect(fresh.decision?.reasons.map((r) => r.code)).toContain('BUDGET_EXHAUSTED');
+    expect(await count('SELECT count(*) AS n FROM policy_decision WHERE purchase_request_id = $1 AND supersedes_decision_id IS NOT NULL', [view.id])).toBe(1);
+    expect(await count("SELECT count(*) AS n FROM budget_reservation WHERE mandate_id = $1 AND state = 'HELD'", [mandateId])).toBe(0);
   });
 
   it.each([
@@ -644,6 +710,20 @@ describe('reconcile', () => {
     expect(await reservation(mandateId)).toBe('COMMITTED');
   });
 
+  it('marks UNKNOWN_OUTCOME when the provider says paid but reports no captured amount', async () => {
+    const payments = new FakePayments();
+    const { svc, view } = await allowed(payments);
+    payments.getResult = { providerOrderId: 'PP123', status: 'paid' };
+    expect(await svc.reconcile(view.id)).toMatchObject({ status: 'UNKNOWN_OUTCOME', order: { state: 'UNKNOWN_OUTCOME' } });
+  });
+
+  it('keeps waiting on an unpaid order that names no provider status of its own', async () => {
+    const payments = new FakePayments();
+    const { svc, view } = await allowed(payments);
+    payments.getResult = { providerOrderId: 'PP123', status: 'attempted' };
+    expect(await svc.reconcile(view.id)).toMatchObject({ status: 'PAYMENT_PENDING', order: { state: 'PAYMENT_PENDING', providerStatus: 'attempted' } });
+  });
+
   it('never settles a capture for a different amount: it stays UNKNOWN_OUTCOME for a human', async () => {
     const payments = new FakePayments();
     const { svc, view, mandateId } = await allowed(payments);
@@ -744,6 +824,16 @@ describe('Razorpay webhooks', () => {
     expect((await svc.get(view.id)).status).toBe('PAYMENT_PENDING');
   });
 
+  it('stores an unverified, unparseable body for forensics under the event name "unknown", and never acts on it', async () => {
+    const { handler, svc, view } = await setup(false);
+    expect(await handler.handle({}, 'not json at all')).toEqual({ status: 401, result: 'unverified' });
+    expect((await svc.get(view.id)).status).toBe('PAYMENT_PENDING');
+    const stored = await db.query<{ event_type: string }>(
+      "SELECT event_type FROM webhook_event WHERE provider = 'razorpay' AND signature_verified = false AND event_type = 'unknown'",
+    );
+    expect(stored.rows).toHaveLength(1);
+  });
+
   it('answers 503 when the secret is missing, so Razorpay redelivers', async () => {
     const { handler, providerOrderId } = await setup(new Error('no webhook secret'));
     expect(await handler.handle({}, capturedEvent(`pay_${next()}`, providerOrderId))).toEqual({ status: 503, result: 'verification_unavailable' });
@@ -766,6 +856,9 @@ describe('Razorpay webhooks', () => {
     ],
     ['an event type we do not handle', JSON.stringify({ event: 'refund.processed', payload: { refund: { entity: { id: 'rfnd_X1' } } } })],
     ['an event whose shape we do not read', JSON.stringify({ event: 'payment.captured', payload: { payment: 'not-an-entity' } })],
+    ['an order.paid event whose order payload is not an entity', JSON.stringify({ event: 'order.paid', payload: { order: 'not-an-entity' } })],
+    ['a payment event whose payment id is not a string', JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: { id: 123, order_id: 'order_PP1' } } } })],
+    ['a payment event for an order id we cannot read', JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: { id: 'pay_X2', order_id: 'not-an-order-id' } } } })],
   ])('ignores %s', async (_label, rawBody) => {
     const { handler } = await setup();
     expect(await handler.handle({}, rawBody)).toEqual({ status: 200, result: 'ignored' });

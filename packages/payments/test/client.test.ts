@@ -290,6 +290,63 @@ describe('verifyWebhookSignature (HMAC-SHA256 over the raw body)', () => {
   });
 });
 
+describe('malformed provider responses (defense in depth)', () => {
+  it('falls back to the global fetch when none is injected', () => {
+    expect(() => new RazorpayClient({ config })).not.toThrow();
+  });
+
+  it('refuses a receipt lookup whose list response is not an order list', async () => {
+    const { client } = harness([json(200, { items: 'nope' })]);
+    await expectCode(
+      client.createOrder({ amount: inr(199_900), idempotencyKey: RECEIPT, reference: 'decision-1' }),
+      'RAZORPAY_BAD_RESPONSE',
+    );
+  });
+
+  it('refuses a settle whose named payment response is not a payment', async () => {
+    const { client } = harness([json(200, order({ status: 'paid' })), json(200, { nonsense: true })]);
+    await expectCode(
+      client.captureOrSettle({ providerOrderId: 'order_ABC123', providerPaymentId: 'pay_PAY123', idempotencyKey: 'settle-1', expected: inr(199_900) }),
+      'RAZORPAY_BAD_RESPONSE',
+    );
+  });
+
+  it('refuses to settle when the named payment exists but is not captured', async () => {
+    const { client } = harness([json(200, order({ status: 'paid' })), json(200, payment({ status: 'authorized' }))]);
+    await expectCode(
+      client.captureOrSettle({ providerOrderId: 'order_ABC123', providerPaymentId: 'pay_PAY123', idempotencyKey: 'settle-1', expected: inr(199_900) }),
+      'RAZORPAY_PAYMENT_NOT_CAPTURED',
+    );
+  });
+
+  it('refuses a reconcile whose payments list is malformed', async () => {
+    const { client } = harness([json(200, order({ status: 'paid' })), json(200, { items: 5 })]);
+    await expectCode(client.reconcile('order_ABC123'), 'RAZORPAY_BAD_RESPONSE');
+  });
+
+  it('reports an order that names no receipt without inventing one', async () => {
+    const { receipt: receiptField, ...noReceipt } = order({ status: 'attempted' });
+    void receiptField;
+    const { client } = harness([json(200, noReceipt)]);
+    expect(await client.reconcile('order_ABC123')).toEqual({
+      id: 'order_ABC123',
+      status: 'attempted',
+      amount: { amountMinor: 199_900, currency: 'INR' },
+    });
+  });
+
+  it('treats a duplicate-receipt refusal that names no error code the same way: reuse, never re-create', async () => {
+    const { calls, client } = harness([
+      json(200, { items: [] }),
+      json(400, { error: { description: 'The receipt value has already been used' } }),
+      json(200, { items: [order()] }),
+    ]);
+    const created = await client.createOrder({ amount: inr(199_900), idempotencyKey: RECEIPT, reference: 'decision-1' });
+    expect(created.id).toBe('order_ABC123');
+    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1);
+  });
+});
+
 describe('loadRazorpayConfig', () => {
   const valid = { RAZORPAY_KEY_ID: 'rzp_test_1234567890', RAZORPAY_KEY_SECRET: 'super-secret-value' };
 
