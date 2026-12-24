@@ -226,9 +226,11 @@ export class MandateService {
               pd.outcome, pd.reasons, c.total_minor_units AS total, c.currency
          FROM purchase_request pr
          JOIN app_user u ON u.id = pr.requester_user_id
-         LEFT JOIN cart c ON c.purchase_request_id = pr.id
          LEFT JOIN LATERAL (
-           SELECT outcome, reasons FROM policy_decision WHERE purchase_request_id = pr.id ORDER BY decided_at DESC LIMIT 1
+           SELECT total_minor_units, currency FROM cart WHERE purchase_request_id = pr.id ORDER BY quote_no DESC LIMIT 1
+         ) c ON true
+         LEFT JOIN LATERAL (
+           SELECT outcome, reasons FROM policy_decision WHERE purchase_request_id = pr.id ORDER BY decision_no DESC LIMIT 1
          ) pd ON true
         WHERE pr.mandate_id = $1 AND ($2::text IS NULL OR pr.status = $2)
         ORDER BY pr.created_at DESC, pr.id

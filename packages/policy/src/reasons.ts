@@ -14,6 +14,7 @@ export type ReasonCode =
   | 'THRESHOLD_EXCEEDED'
   | 'STRUCTURING_SUSPECTED'
   | 'PRICE_DRIFT'
+  | 'APPROVAL_EXPIRED'
   | 'WITHIN_MANDATE';
 
 /** BLOCK forces DENY, REVIEW forces at least NEEDS_APPROVAL, INFO changes nothing. */

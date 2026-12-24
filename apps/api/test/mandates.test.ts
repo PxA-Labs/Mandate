@@ -93,7 +93,7 @@ describe('GET /mandates/:id', () => {
     expect(response.json()).toMatchObject({
       id: DEMO_IDS.mandate,
       name: 'Club supplies, Nov-Dec 2026',
-      currency: 'USD',
+      currency: 'INR',
       budgetMinor: 100_000,
       perItemCapMinor: 20_000,
       approvalThresholdMinor: 30_000,
@@ -119,7 +119,7 @@ describe('GET /mandates/:id/summary', () => {
     expect(response.statusCode).toBe(200);
     const summary = response.json<Record<string, unknown>>();
     expect(summary).toMatchObject({
-      currency: 'USD',
+      currency: 'INR',
       budgetMinor: 100_000,
       committedMinor: 0,
       pendingApprovals: 1,
@@ -145,7 +145,7 @@ describe('GET /mandates/:id/purchases', () => {
     const response = await app.inject({ method: 'GET', url: `/mandates/${DEMO_IDS.mandate}/purchases` });
     const { items } = response.json<{ items: { status: string; outcome: string | null; reasonCodes: string[]; requester: string; totalMinor: number | null; text: string }[] }>();
     expect(items.map((i) => i.status)).toEqual(['PENDING_APPROVAL', 'DENIED', 'PAYMENT_PENDING']);
-    expect(items[1]).toMatchObject({ outcome: 'DENY', text: 'Buy 1 digital gift card', totalMinor: 10_000, currency: 'USD' });
+    expect(items[1]).toMatchObject({ outcome: 'DENY', text: 'Buy 1 digital gift card', totalMinor: 10_000, currency: 'INR' });
     expect(items[1]?.reasonCodes).toContain('CATEGORY_NOT_ALLOWED');
     expect(items[2]?.reasonCodes).toEqual(['WITHIN_MANDATE']);
     expect(typeof items[0]?.requester).toBe('string');

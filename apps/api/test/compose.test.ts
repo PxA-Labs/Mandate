@@ -185,7 +185,7 @@ describe('approval round trip through Zapier', () => {
       const [url, init] = zapierFetch.mock.calls[0] ?? [];
       expect(url).toBe(ZAP_ENV.ZAPIER_APPROVAL_WEBHOOK_URL);
       const payload = JSON.parse(init?.body as string) as { reviewUrl: string; amountMinor: number; amountDisplay: string; reasons: { code: string }[] };
-      expect(payload).toMatchObject({ amountMinor: 17_800, amountDisplay: '$178.00' });
+      expect(payload).toMatchObject({ amountMinor: 17_800, amountDisplay: '\u20B9178.00' });
       expect(payload.reasons.map((r) => r.code)).toContain('THRESHOLD_EXCEEDED');
       const token = /^https:\/\/web\.example\/#\/approve\/([A-Za-z0-9_-]{43})$/.exec(payload.reviewUrl)?.[1] ?? '';
       expect(token).not.toBe('');

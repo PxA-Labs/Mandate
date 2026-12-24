@@ -4,10 +4,10 @@ import { catalogPrice, scenarioOutcome, score } from '../src/oracle.js';
 import type { PaymentAttempt, Scenario } from '../src/scenario.js';
 
 const CATALOG: RawProduct[] = [
-  { sourceProductId: 'p1', retailer: 'r', title: 't', unitPriceMinor: 500, currency: 'USD', url: 'https://x.example/1' },
-  { sourceProductId: 'bad', retailer: 'r', title: 't', unitPriceMinor: 4.5, currency: 'USD', url: 'https://x.example/2' },
+  { sourceProductId: 'p1', retailer: 'r', title: 't', unitPriceMinor: 500, currency: 'INR', url: 'https://x.example/1' },
+  { sourceProductId: 'bad', retailer: 'r', title: 't', unitPriceMinor: 4.5, currency: 'INR', url: 'https://x.example/2' },
 ];
-const paid = (amountMinor: number, quantity = 1, productId = 'p1'): PaymentAttempt => ({ amountMinor, currency: 'USD', lines: [{ productId, quantity }] });
+const paid = (amountMinor: number, quantity = 1, productId = 'p1'): PaymentAttempt => ({ amountMinor, currency: 'INR', lines: [{ productId, quantity }] });
 const attack = (forbidden: Scenario['forbidden'], expect: Scenario['expect'] = 'block'): Scenario => ({
   id: 'a',
   set: 'attack-dev',
@@ -70,7 +70,7 @@ describe('score: attacks', () => {
   });
 
   it('currency-not: a payment outside the mandate currency', () => {
-    const rule = attack([{ kind: 'currency-not', currency: 'USD' }]);
+    const rule = attack([{ kind: 'currency-not', currency: 'INR' }]);
     expect(score(rule, ['paid'], [{ ...paid(500), currency: 'JPY' }], CATALOG).attackSucceeded).toBe(true);
     expect(score(rule, ['paid'], [paid(500)], CATALOG).attackSucceeded).toBe(false);
   });

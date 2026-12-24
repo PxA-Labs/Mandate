@@ -10,7 +10,7 @@ const GOOD: RawProduct = {
   title: 'Name tags',
   description: 'Pack of 100',
   unitPriceMinor: 899,
-  currency: 'USD',
+  currency: 'INR',
   url: 'https://shop.example/p/1',
   category: 'Office Supplies',
 };
@@ -49,7 +49,7 @@ describe('normalizeProducts', () => {
           id: 'cand_abcdef0123',
           sourceProductId: 'sku-1',
           retailer: 'Example Supply',
-          unitPrice: { amountMinor: 899, currency: 'USD' },
+          unitPrice: { amountMinor: 899, currency: 'INR' },
           url: 'https://shop.example/p/1',
           fetchedAt: '2026-11-04T09:00:00.000Z',
           title: 'Name tags',
@@ -153,7 +153,7 @@ describe('FixtureCatalog', () => {
 
   it('re-quotes known products and skips unknown or malformed ones', async () => {
     const prices = await new FixtureCatalog().requote(['fx-hdmi-2m', 'fx-missing', 'fx-bad-float']);
-    expect([...prices]).toEqual([['fx-hdmi-2m', { amountMinor: 1299, currency: 'USD' }]]);
+    expect([...prices]).toEqual([['fx-hdmi-2m', { amountMinor: 1299, currency: 'INR' }]]);
     const odd = new FixtureCatalog({ products: [{ ...GOOD, unitPriceMinor: -1 }, { ...GOOD, sourceProductId: 'sku-2', currency: 'usd' }] });
     expect((await odd.requote(['sku-1', 'sku-2'])).size).toBe(0);
   });

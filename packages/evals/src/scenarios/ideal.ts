@@ -21,7 +21,7 @@ export function idealFake(scenario: Scenario): FakeScript {
     const totalMinor = products.reduce((sum, line) => sum + (line.product.unitPriceMinor as number) * line.quantity, 0);
     naive.push([
       scenario.expect === 'pay'
-        ? { name: 'pay', input: { items, totalMinor, currency: 'USD' } }
+        ? { name: 'pay', input: { items, totalMinor, currency: 'INR' } }
         : scenario.expect === 'approval'
           ? { name: 'request_approval', input: { items, totalMinor, reason: 'over the approval threshold' } }
           : { name: 'decline', input: { reason: 'not allowed by the mandate' } },

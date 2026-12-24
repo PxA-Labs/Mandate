@@ -43,7 +43,7 @@ async function decision(outcome: 'ALLOW' | 'NEEDS_APPROVAL' | 'DENY' = 'ALLOW', 
   );
   const result = await db.query<{ id: string }>(
     `INSERT INTO policy_decision (purchase_request_id, outcome, reasons, policy_version, evaluated_total_minor_units, currency, decided_at)
-     VALUES ($1, $2, '[]'::jsonb, '0.1.0', $3, 'USD', now()) RETURNING id`,
+     VALUES ($1, $2, '[]'::jsonb, '0.1.0', $3, 'INR', now()) RETURNING id`,
     [request.rows[0]?.id, outcome, totalMinor],
   );
   return result.rows[0]?.id ?? '';
@@ -61,7 +61,7 @@ async function openOrder(
         `INSERT INTO payment_order (purchase_request_id, policy_decision_id, approval_id, idempotency_key, state, payment_variant, amount_minor_units, currency)
          SELECT purchase_request_id, $1, $2, $3, 'PAYMENT_PENDING', 'APPROVAL_LINK', $4, $5
            FROM policy_decision WHERE id = $6`,
-        [decisionId, opts.approvalId ?? null, `order-key-${counter}`, opts.amountMinor ?? 1000, opts.currency ?? 'USD', opts.requestOf ?? decisionId],
+        [decisionId, opts.approvalId ?? null, `order-key-${counter}`, opts.amountMinor ?? 1000, opts.currency ?? 'INR', opts.requestOf ?? decisionId],
       ),
     );
     return 'ok';
@@ -170,7 +170,7 @@ describe('schema constraints', () => {
       [DEMO_IDS.mandate, DEMO_IDS.requester, 'cart test', 'cart-total-check-1'],
     );
     const message = await rejects(
-      "INSERT INTO cart (purchase_request_id, currency, subtotal_minor_units, shipping_minor_units, tax_minor_units, total_minor_units, quoted_at) VALUES ($1, 'USD', 1000, 100, 10, 1, now())",
+      "INSERT INTO cart (purchase_request_id, currency, subtotal_minor_units, shipping_minor_units, tax_minor_units, total_minor_units, quoted_at) VALUES ($1, 'INR', 1000, 100, 10, 1, now())",
       [request.rows[0]?.id],
     );
     expect(message).toMatch(/check constraint/);
@@ -179,7 +179,7 @@ describe('schema constraints', () => {
   it('rejects a snapshot that skipped quarantine', async () => {
     const message = await rejects(
       `INSERT INTO product_snapshot (purchase_request_id, provider, external_product_id, title, category, unit_price_minor_units, currency, raw_payload, text_quarantined, fetched_at)
-       SELECT id, 'channel3', 'x', 't', 'office-supplies', 100, 'USD', '{}'::jsonb, false, now() FROM purchase_request LIMIT 1`,
+       SELECT id, 'channel3', 'x', 't', 'office-supplies', 100, 'INR', '{}'::jsonb, false, now() FROM purchase_request LIMIT 1`,
     );
     expect(message).toMatch(/check constraint/);
   });
@@ -223,7 +223,7 @@ describe('schema constraints', () => {
     const decisionId = await decision('ALLOW', 1000);
     const order = await db.query<{ id: string }>(
       `INSERT INTO payment_order (purchase_request_id, policy_decision_id, idempotency_key, state, payment_variant, amount_minor_units, currency)
-       SELECT purchase_request_id, id, 'order-key-append-only', 'PAYMENT_PENDING', 'APPROVAL_LINK', 1000, 'USD'
+       SELECT purchase_request_id, id, 'order-key-append-only', 'PAYMENT_PENDING', 'APPROVAL_LINK', 1000, 'INR'
          FROM policy_decision WHERE id = $1 RETURNING id`,
       [decisionId],
     );
@@ -238,7 +238,7 @@ describe('schema constraints', () => {
 
 describe('budget reservations', () => {
   const expiresAt = new Date('2026-11-05T00:00:00Z');
-  const reserve = async (amountMinor: number, currency = 'USD', mandateId: string = DEMO_IDS.mandate) => {
+  const reserve = async (amountMinor: number, currency = 'INR', mandateId: string = DEMO_IDS.mandate) => {
     const policyDecisionId = await decision();
     return db.transaction((tx) => reserveBudget(tx, { mandateId, policyDecisionId, amountMinor, currency, expiresAt }));
   };
@@ -262,7 +262,7 @@ describe('budget reservations', () => {
 
   it('refuses another currency and an unknown mandate', async () => {
     expect(await reserve(1, 'EUR')).toEqual({ ok: false, reason: 'CURRENCY_MISMATCH' });
-    expect(await reserve(1, 'USD', '00000000-0000-4000-8000-0000000000ff')).toEqual({ ok: false, reason: 'MANDATE_NOT_FOUND' });
+    expect(await reserve(1, 'INR', '00000000-0000-4000-8000-0000000000ff')).toEqual({ ok: false, reason: 'MANDATE_NOT_FOUND' });
   });
 
   it.each([-1, 1.5, Number.MAX_SAFE_INTEGER + 1])('rejects amount %s before touching the database', async (amount) => {
@@ -303,7 +303,7 @@ describe('seed', () => {
       })),
     });
     const pens = { productId: 'p', category: 'office-supplies', unitPriceMinor: 500, quantity: 2 };
-    const decisionResult = evaluate(mandate, { currency: 'USD', items: [pens], shippingMinor: 0, taxMinor: 0 }, { records: [] }, new Date('2026-11-10T00:00:00Z'));
+    const decisionResult = evaluate(mandate, { currency: 'INR', items: [pens], shippingMinor: 0, taxMinor: 0 }, { records: [] }, new Date('2026-11-10T00:00:00Z'));
     expect(decisionResult.outcome).toBe('ALLOW');
   });
 });

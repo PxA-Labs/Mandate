@@ -36,7 +36,7 @@ describe.skipIf(!url)('Postgres integration', () => {
       );
       const decision = await db.query<{ id: string }>(
         `INSERT INTO policy_decision (purchase_request_id, outcome, reasons, policy_version, evaluated_total_minor_units, currency, decided_at)
-         VALUES ($1, 'ALLOW', '[]'::jsonb, '0.1.0', 10000, 'USD', now()) RETURNING id`,
+         VALUES ($1, 'ALLOW', '[]'::jsonb, '0.1.0', 10000, 'INR', now()) RETURNING id`,
         [request.rows[0]?.id],
       );
       decisions.push(decision.rows[0]?.id ?? '');
@@ -49,7 +49,7 @@ describe.skipIf(!url)('Postgres integration', () => {
             mandateId: DEMO_IDS.mandate,
             policyDecisionId,
             amountMinor: 10_000,
-            currency: 'USD',
+            currency: 'INR',
             expiresAt: new Date(Date.now() + 3_600_000),
           });
           // Hold the lock a little so the transactions genuinely overlap.

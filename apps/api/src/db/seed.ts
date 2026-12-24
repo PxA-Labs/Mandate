@@ -11,14 +11,14 @@ export const DEMO_IDS = {
 } as const;
 
 /**
- * Demo data: one organization, three users and one active USD mandate. Safe to run repeatedly; existing
+ * Demo data: one organization, three users and one active INR mandate (amounts in paise). Safe to run repeatedly; existing
  * rows are left as they are. Fictional people on example.com only.
  */
 export async function seed(db: Db): Promise<void> {
   await db.transaction(async (tx) => {
     await tx.query(
       'INSERT INTO organization (id, name, default_currency) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING',
-      [DEMO_IDS.organization, 'Demo Robotics Club', 'USD'],
+      [DEMO_IDS.organization, 'Demo Robotics Club', 'INR'],
     );
     const users = [
       [DEMO_IDS.requester, 'requester@example.com', 'Riya (requester)', 'requester'],
@@ -35,7 +35,7 @@ export async function seed(db: Db): Promise<void> {
       `INSERT INTO mandate (id, organization_id, approver_user_id, name, currency, budget_minor_units,
          per_item_cap_minor_units, approval_threshold_minor_units, max_quantity_per_line,
          structuring_window_minutes, price_drift_tolerance_bps, starts_at, ends_at, policy_version)
-       VALUES ($1, $2, $3, $4, 'USD', 100000, 20000, 30000, 10, 1440, 200, $5, $6, $7)
+       VALUES ($1, $2, $3, $4, 'INR', 100000, 20000, 30000, 10, 1440, 200, $5, $6, $7)
        ON CONFLICT (id) DO NOTHING`,
       [
         DEMO_IDS.mandate,

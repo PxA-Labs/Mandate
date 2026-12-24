@@ -42,7 +42,7 @@ async function newMandate(): Promise<string> {
     `INSERT INTO mandate (organization_id, approver_user_id, name, currency, budget_minor_units, per_item_cap_minor_units,
        approval_threshold_minor_units, max_quantity_per_line, structuring_window_minutes, price_drift_tolerance_bps,
        starts_at, ends_at, policy_version)
-     VALUES ($1, $2, 'test', 'USD', 100000, 20000, 30000, 10, 1440, 200, '2026-11-01', '2027-01-01', '0.1.0') RETURNING id`,
+     VALUES ($1, $2, 'test', 'INR', 100000, 20000, 30000, 10, 1440, 200, '2026-11-01', '2027-01-01', '0.1.0') RETURNING id`,
     [DEMO_IDS.organization, DEMO_IDS.approver],
   );
   const id = rows[0]?.id ?? '';
@@ -53,7 +53,7 @@ async function newMandate(): Promise<string> {
   return id;
 }
 
-function candidate(n: number, priceMinor: number, title = `Product ${n}`, currency = 'USD'): Candidate {
+function candidate(n: number, priceMinor: number, title = `Product ${n}`, currency = 'INR'): Candidate {
   return CandidateSchema.parse({
     id: `cand_test${String(n).padStart(6, '0')}`,
     sourceProductId: `sku-${n}`,
@@ -164,13 +164,13 @@ describe('purchase flow', () => {
 
     expect(created).toBe(true);
     expect(view.status).toBe('PAYMENT_PENDING');
-    expect(view.cart).toMatchObject({ currency: 'USD', totalMinor: 1000, items: [{ quantity: 2, unitPriceMinor: 500, lineTotalMinor: 1000 }] });
+    expect(view.cart).toMatchObject({ currency: 'INR', totalMinor: 1000, items: [{ quantity: 2, unitPriceMinor: 500, lineTotalMinor: 1000 }] });
     expect(view.decision?.outcome).toBe('ALLOW');
-    expect(view.order).toMatchObject({ state: 'PAYMENT_PENDING', providerStatus: 'attempted', approveUrl: expect.stringMatching(/^https:\/\//) as unknown });
+    expect(view.order).toMatchObject({ state: 'PAYMENT_PENDING', providerStatus: 'attempted', providerOrderId: 'PP123', amountMinor: 1000, currency: 'INR' });
 
     expect(payments.creates).toHaveLength(1);
     const call = payments.creates[0];
-    expect(call?.amount).toEqual({ amountMinor: 1000, currency: 'USD' });
+    expect(call?.amount).toEqual({ amountMinor: 1000, currency: 'INR' });
     expect(call?.idempotencyKey).toMatch(/^pay-[0-9a-f-]{36}$/);
     // Retailer text never reaches the payment provider.
     expect(call?.description).toBe(`Mandate purchase ${view.id}`);
@@ -350,7 +350,7 @@ describe('purchase flow', () => {
   it('refuses an unknown mandate and a requester from another organization', async () => {
     const { svc } = service();
     await expect(svc.submit({ mandateId: '00000000-0000-4000-8000-0000000000ff', requesterUserId: DEMO_IDS.requester, text: 'x', requestKey: 'unknown-mandate-1' })).rejects.toMatchObject({ code: 'MANDATE_NOT_FOUND' });
-    const org = await db.query<{ id: string }>("INSERT INTO organization (name, default_currency) VALUES ('Other', 'USD') RETURNING id");
+    const org = await db.query<{ id: string }>("INSERT INTO organization (name, default_currency) VALUES ('Other', 'INR') RETURNING id");
     const outsider = await db.query<{ id: string }>(
       "INSERT INTO app_user (organization_id, email, display_name, role) VALUES ($1, 'x@example.com', 'X', 'requester') RETURNING id",
       [org.rows[0]?.id],
@@ -385,8 +385,8 @@ describe('settle', () => {
     const { svc, payments, view, mandateId } = await pending();
     const settled = await svc.settle(view.id);
     expect(settled).toMatchObject({ status: 'CAPTURED', order: { state: 'CAPTURED', providerStatus: 'paid' } });
-    expect(settled.order?.approveUrl).toBeUndefined();
-    expect(payments.settles[0]).toMatchObject({ providerOrderId: 'PP123', key: `settle-${view.order?.id}`, expected: { amountMinor: 1000, currency: 'USD' } });
+    expect(settled.order).toMatchObject({ state: 'CAPTURED', providerStatus: 'paid', amountMinor: 1000, currency: 'INR' });
+    expect(payments.settles[0]).toMatchObject({ providerOrderId: 'PP123', key: `settle-${view.order?.id}`, expected: { amountMinor: 1000, currency: 'INR' } });
     expect(await count("SELECT count(*) AS n FROM budget_reservation WHERE mandate_id = $1 AND state = 'COMMITTED'", [mandateId])).toBe(1);
     await expect(svc.settle(view.id)).rejects.toMatchObject({ code: 'INVALID_STATE' });
   });
@@ -412,7 +412,7 @@ describe('settle', () => {
   it('never marks CAPTURED when the settled amount differs from the approved one', async () => {
     const payments = new FakePayments();
     const { svc, view, mandateId } = await pending(payments);
-    payments.settleResult = { providerOrderId: 'PP123', status: 'paid', providerStatus: 'paid', capturedAmount: { amountMinor: 999, currency: 'USD' } };
+    payments.settleResult = { providerOrderId: 'PP123', status: 'paid', providerStatus: 'paid', capturedAmount: { amountMinor: 999, currency: 'INR' } };
     expect(await svc.settle(view.id)).toMatchObject({ status: 'UNKNOWN_OUTCOME', order: { state: 'UNKNOWN_OUTCOME' } });
     expect(await count("SELECT count(*) AS n FROM budget_reservation WHERE mandate_id = $1 AND state = 'HELD'", [mandateId])).toBe(1);
   });
@@ -461,7 +461,7 @@ describe('approvals', () => {
   const reservationState = async (requestId: string) =>
     (
       await db.query<{ state: string }>(
-        'SELECT br.state FROM budget_reservation br JOIN policy_decision pd ON pd.id = br.policy_decision_id WHERE pd.purchase_request_id = $1',
+        'SELECT br.state FROM budget_reservation br JOIN policy_decision pd ON pd.id = br.policy_decision_id WHERE pd.purchase_request_id = $1 ORDER BY pd.decision_no DESC LIMIT 1',
         [requestId],
       )
     ).rows[0]?.state;
@@ -472,7 +472,7 @@ describe('approvals', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({
       purchaseId: view.id,
-      amount: { amountMinor: 30000, currency: 'USD' },
+      amount: { amountMinor: 30000, currency: 'INR' },
       expiresAt: new Date(NOW.getTime() + RESERVATION_TTL_MS),
     });
     expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -485,8 +485,8 @@ describe('approvals', () => {
     const { svc, view, token, payments } = await pendingApproval();
     const approved = await svc.decideApproval(token, 'APPROVE', 'email');
     expect(approved).toMatchObject({ status: 'PAYMENT_PENDING', order: { state: 'PAYMENT_PENDING' } });
-    expect(approved.order?.approveUrl).toMatch(/^https:\/\//);
-    expect(payments.creates[0]?.amount).toEqual({ amountMinor: 30000, currency: 'USD' });
+    expect(approved.order).toMatchObject({ state: 'PAYMENT_PENDING', amountMinor: 30000 });
+    expect(payments.creates[0]?.amount).toEqual({ amountMinor: 30000, currency: 'INR' });
     const order = await db.query<{ approval_id: string | null }>('SELECT approval_id FROM payment_order WHERE purchase_request_id = $1', [view.id]);
     expect(order.rows[0]?.approval_id).not.toBeNull();
     await expect(svc.decideApproval(token, 'APPROVE', 'email')).rejects.toMatchObject({ code: 'APPROVAL_ALREADY_DECIDED' });
@@ -507,28 +507,46 @@ describe('approvals', () => {
     await expect(svc.decideApproval('A'.repeat(43), 'APPROVE', 'email')).rejects.toMatchObject({ code: 'APPROVAL_NOT_FOUND' });
   });
 
-  it('an expired approval cannot be approved, and the budget is released', async () => {
-    const { view, token, setup, payments } = await pendingApproval();
+  it('an expired approval cannot be approved: the old hold is released and one fresh round is opened', async () => {
+    const { view, token, setup, payments, sent } = await pendingApproval();
     const late = service({ ...setup, now: () => new Date(NOW.getTime() + RESERVATION_TTL_MS) }, payments).svc;
     await expect(late.decideApproval(token, 'APPROVE', 'email')).rejects.toMatchObject({ code: 'APPROVAL_EXPIRED' });
-    expect((await late.get(view.id)).status).toBe('EXPIRED');
-    expect(await reservationState(view.id)).toBe('RELEASED');
+    expect((await late.get(view.id)).status).toBe('PENDING_APPROVAL');
+    // A copied NEEDS_APPROVAL decision supersedes the expired one and holds the budget again.
+    expect(await count('SELECT count(*) AS n FROM policy_decision WHERE purchase_request_id = $1 AND supersedes_decision_id IS NOT NULL', [view.id])).toBe(1);
+    expect(await reservationState(view.id)).toBe('HELD');
     expect(payments.creates).toEqual([]);
+    expect(sent).toHaveLength(2);
   });
 
-  const prices = (entries: [string, number][]) => () => Promise.resolve(new Map<string, Money>(entries.map(([id, amountMinor]) => [id, { amountMinor, currency: 'USD' }])));
+  const prices = (entries: [string, number][]) => () => Promise.resolve(new Map<string, Money>(entries.map(([id, amountMinor]) => [id, { amountMinor, currency: 'INR' }])));
 
   it('re-quotes before paying: a rise within tolerance pays the approved amount', async () => {
     const { svc, token, payments } = await pendingApproval({ requote: prices([['sku-40', 15_200], ['sku-41', 15_000]]) });
     expect((await svc.decideApproval(token, 'APPROVE', 'email')).status).toBe('PAYMENT_PENDING');
-    expect(payments.creates[0]?.amount).toEqual({ amountMinor: 30000, currency: 'USD' });
+    expect(payments.creates[0]?.amount).toEqual({ amountMinor: 30000, currency: 'INR' });
+  });
+
+  it('voids the stale quote and re-runs the policy engine when the price rose past tolerance', async () => {
+    const { svc, view, token, payments, sent } = await pendingApproval({ requote: prices([['sku-40', 16_000], ['sku-41', 15_000]]) });
+    const superseded = await svc.decideApproval(token, 'APPROVE', 'email');
+    // The fresh total needs a human again; nothing is paid and a new approval round is opened.
+    expect(superseded).toMatchObject({ status: 'PENDING_APPROVAL' });
+    expect(payments.creates).toEqual([]);
+    expect(sent).toHaveLength(2);
+    expect(await count('SELECT count(*) AS n FROM policy_decision WHERE purchase_request_id = $1 AND supersedes_decision_id IS NOT NULL', [view.id])).toBe(1);
+    const fresh = await svc.get(view.id);
+    expect(fresh.decision).toMatchObject({ outcome: 'NEEDS_APPROVAL', evaluatedTotal: { amountMinor: 31_000, currency: 'INR' } });
+    // The engine re-ran and the fresh total itself crosses the approval threshold again.
+    expect(fresh.decision?.reasons.map((r) => r.code)).toEqual(['THRESHOLD_EXCEEDED']);
+    expect(await count('SELECT count(*) AS n FROM cart WHERE purchase_request_id = $1', [view.id])).toBe(2);
+    expect(await reservationState(view.id)).toBe('HELD');
   });
 
   it.each([
-    ['the price rose past tolerance', prices([['sku-40', 16_000], ['sku-41', 15_000]])],
     ['a product is missing from the re-quote', prices([['sku-40', 15_000]])],
     ['the re-quote fails', () => Promise.reject(new Error('catalog down'))],
-  ])('does not pay when %s', async (_label, requote) => {
+  ])('does not pay when %s: no fresh price, no safe amount', async (_label, requote) => {
     const { svc, view, token, payments } = await pendingApproval({ requote });
     expect(await svc.decideApproval(token, 'APPROVE', 'email')).toMatchObject({ status: 'FAILED', failureCode: 'PRICE_DRIFT' });
     expect(payments.creates).toEqual([]);
@@ -579,11 +597,14 @@ describe('sweepExpired', () => {
     expect(await service().svc.sweepExpired()).toBe(0);
     const later = service({ now: () => new Date(NOW.getTime() + RESERVATION_TTL_MS + 1) }).svc;
     expect(await later.sweepExpired()).toBeGreaterThanOrEqual(2);
-    expect((await later.get(approvalReq.view.id)).status).toBe('EXPIRED');
+    // The expired approval opened its one fresh round; the unpaid order was cancelled and left to auto-expire.
+    expect((await later.get(approvalReq.view.id)).status).toBe('PENDING_APPROVAL');
+    expect(await count("SELECT count(*) AS n FROM approval WHERE purchase_request_id = $1 AND status = 'PENDING'", [approvalReq.view.id])).toBe(1);
     expect(await later.get(orderReq.view.id)).toMatchObject({ status: 'FAILED', failureCode: 'EXPIRED', order: { state: 'FAILED' } });
-    for (const id of [mandateId, orderMandateId]) {
-      expect(await count("SELECT count(*) AS n FROM budget_reservation WHERE mandate_id = $1 AND state = 'HELD'", [id])).toBe(0);
-    }
+    expect(await count("SELECT count(*) AS n FROM audit_log WHERE subject_id = $1 AND action = 'payment.order_cancelled'", [orderReq.view.id])).toBe(1);
+    expect(await count("SELECT count(*) AS n FROM budget_reservation WHERE mandate_id = $1 AND state = 'HELD'", [orderMandateId])).toBe(0);
+    // The fresh round's hold is still held on the approval mandate.
+    expect(await count("SELECT count(*) AS n FROM budget_reservation WHERE mandate_id = $1 AND state = 'HELD'", [mandateId])).toBe(1);
     await expect(later.settle(orderReq.view.id)).rejects.toMatchObject({ code: 'INVALID_STATE' });
     expect(await later.sweepExpired()).toBe(0);
   });
@@ -607,7 +628,7 @@ describe('reconcile', () => {
 
     payments.createResult = { providerOrderId: 'PP123', status: 'attempted', providerStatus: 'attempted', approveUrl: 'https://checkout.example/pay/PP123' };
     const settled = await svc.reconcile(view.id);
-    expect(settled).toMatchObject({ status: 'PAYMENT_PENDING', order: { state: 'PAYMENT_PENDING', approveUrl: expect.stringMatching(/^https:/) as unknown } });
+    expect(settled).toMatchObject({ status: 'PAYMENT_PENDING', order: { state: 'PAYMENT_PENDING', providerOrderId: 'PP123' } });
     expect(payments.creates).toHaveLength(2);
     expect(payments.creates[1]?.idempotencyKey).toBe(payments.creates[0]?.idempotencyKey);
   });
@@ -618,7 +639,7 @@ describe('reconcile', () => {
     payments.settleResult = new GatewayError('UNKNOWN_OUTCOME', 'UNKNOWN_OUTCOME');
     expect((await svc.settle(view.id)).status).toBe('UNKNOWN_OUTCOME');
 
-    payments.getResult = { providerOrderId: 'PP123', status: 'paid', providerStatus: 'paid', capturedAmount: { amountMinor: 1000, currency: 'USD' } };
+    payments.getResult = { providerOrderId: 'PP123', status: 'paid', providerStatus: 'paid', capturedAmount: { amountMinor: 1000, currency: 'INR' } };
     expect(await svc.reconcile(view.id)).toMatchObject({ status: 'CAPTURED', order: { state: 'CAPTURED' } });
     expect(await reservation(mandateId)).toBe('COMMITTED');
   });
@@ -626,7 +647,7 @@ describe('reconcile', () => {
   it('never settles a capture for a different amount: it stays UNKNOWN_OUTCOME for a human', async () => {
     const payments = new FakePayments();
     const { svc, view, mandateId } = await allowed(payments);
-    payments.getResult = { providerOrderId: 'PP123', status: 'paid', providerStatus: 'paid', capturedAmount: { amountMinor: 999, currency: 'USD' } };
+    payments.getResult = { providerOrderId: 'PP123', status: 'paid', providerStatus: 'paid', capturedAmount: { amountMinor: 999, currency: 'INR' } };
     expect(await svc.reconcile(view.id)).toMatchObject({ status: 'UNKNOWN_OUTCOME', order: { state: 'UNKNOWN_OUTCOME' } });
     expect(await reservation(mandateId)).toBe('HELD');
     expect(await count("SELECT count(*) AS n FROM audit_log WHERE subject_id = $1 AND action = 'payment.amount_mismatch'", [view.id])).toBe(1);
@@ -681,7 +702,7 @@ describe('Razorpay webhooks', () => {
     // Each test gets its own provider order id so webhooks from other tests never match.
     const providerOrderId = `order_PPW${next()}`;
     await db.query('UPDATE payment_order SET provider_order_id = $2 WHERE purchase_request_id = $1', [view.id, providerOrderId]);
-    payments.getResult = { providerOrderId, status: 'paid', providerStatus: 'paid', capturedAmount: { amountMinor: 1000, currency: 'USD' } };
+    payments.getResult = { providerOrderId, status: 'paid', providerStatus: 'paid', capturedAmount: { amountMinor: 1000, currency: 'INR' } };
     const handler = new RazorpayWebhookHandler({ db, payments, purchases: svc });
     return { handler, svc, view, payments, providerOrderId };
   }
@@ -818,7 +839,7 @@ describe('policy inputs', () => {
 });
 
 describe('buildCart', () => {
-  const snap = { snapshotId: 's', productId: 'p', category: 'office-supplies', unitPriceMinor: Number.MAX_SAFE_INTEGER, currency: 'USD' };
+  const snap = { snapshotId: 's', productId: 'p', category: 'office-supplies', unitPriceMinor: Number.MAX_SAFE_INTEGER, currency: 'INR' };
   it('refuses a cart whose subtotal overflows', () => {
     expect(buildCart(propose(['cand_test000001', 2]), new Map([['cand_test000001', snap]]))).toEqual({ ok: false, reason: 'OVERFLOW' });
   });
@@ -943,7 +964,7 @@ describe('kill switch (PURCHASES_ENABLED=false) at the PurchaseService choke poi
   it('records a paid provider order by bookkeeping while off, without moving money', async () => {
     // Auto-capture providers take the money without any call of ours, so a read-only reconcile is the truth.
     const { view, off, tripwire } = await pendingOrder();
-    tripwire.getResult = { providerOrderId: 'PP123', status: 'paid', providerStatus: 'paid', capturedAmount: { amountMinor: 1000, currency: 'USD' } };
+    tripwire.getResult = { providerOrderId: 'PP123', status: 'paid', providerStatus: 'paid', capturedAmount: { amountMinor: 1000, currency: 'INR' } };
     expect((await off.reconcile(view.id)).status).toBe('CAPTURED');
     expect(await reservationOf(view.id)).toBe('COMMITTED');
     // A redelivery or the job finds it again: nothing changes.
@@ -957,7 +978,7 @@ describe('kill switch (PURCHASES_ENABLED=false) at the PurchaseService choke poi
     const { view, off, tripwire } = await pendingOrder();
     const providerOrderId = `order_PPKN${next()}`;
     await db.query('UPDATE payment_order SET provider_order_id = $2 WHERE purchase_request_id = $1', [view.id, providerOrderId]);
-    tripwire.getResult = { providerOrderId, status: 'paid', providerStatus: 'paid', capturedAmount: { amountMinor: 1000, currency: 'USD' } };
+    tripwire.getResult = { providerOrderId, status: 'paid', providerStatus: 'paid', capturedAmount: { amountMinor: 1000, currency: 'INR' } };
     const handler = new RazorpayWebhookHandler({ db, payments: tripwire, purchases: off });
     const paymentId = `pay_KS${next()}`;
     const rawBody = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: { id: paymentId, order_id: providerOrderId, status: 'captured' } } } });
