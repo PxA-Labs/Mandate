@@ -7,14 +7,22 @@ import {
   PaypalConfigError,
   type OrderSummary,
 } from '@mandate/payments';
-import { GatewayError, type GatewayOrder, type PaymentGateway } from '../purchases/ports.js';
+import {
+  GatewayError,
+  type CaptureOrSettleInput,
+  type CreateOrderInput,
+  type GatewayOrder,
+  type PaymentGateway,
+  type RefundInput,
+} from '../purchases/ports.js';
 
 type ClientSurface = Pick<PaypalClient, 'createOrder' | 'captureOrder' | 'getOrder' | 'verifyWebhookSignature'>;
 
 /**
- * The purchase flow's view of PayPal. The only file in the API that imports @mandate/payments
- * (hard rule 1, enforced by test/boundary.test.ts). Buyer-approval orders only. Charging a vaulted wallet works
- * in sandbox (docs/spike-results.md) but is not wired in here yet.
+ * The purchase flow's view of PayPal, translated into the provider-neutral PaymentGateway vocabulary.
+ * The only file in the API that imports @mandate/payments (hard rule 1, enforced by test/boundary.test.ts).
+ * Buyer-approval orders only. Charging a vaulted wallet works in sandbox (docs/spike-results.md) but is
+ * not wired in here yet.
  */
 export class PaypalGateway implements PaymentGateway {
   readonly #client: ClientSurface;
@@ -23,25 +31,49 @@ export class PaypalGateway implements PaymentGateway {
     this.#client = client;
   }
 
-  async createOrder(input: { amount: Money; idempotencyKey: string; reference: string; description: string }): Promise<GatewayOrder> {
+  async createOrder(input: CreateOrderInput): Promise<GatewayOrder> {
     return mapErrors(async () => {
       const order = await this.#client.createOrder({ ...input, paymentSource: { kind: 'buyer-approval' } });
       return toGatewayOrder(order);
     });
   }
 
-  async captureOrder(providerOrderId: string, idempotencyKey: string, expected: Money): Promise<GatewayOrder> {
-    return mapErrors(async () => toGatewayOrder(await this.#client.captureOrder(providerOrderId, idempotencyKey, expected)));
+  async captureOrSettle(input: CaptureOrSettleInput): Promise<GatewayOrder> {
+    // PayPal is a manual-capture provider, so finishing the payment is the capture call.
+    return mapErrors(async () => toGatewayOrder(await this.#client.captureOrder(input.providerOrderId, input.idempotencyKey, input.expected)));
   }
 
-  async getOrder(providerOrderId: string): Promise<GatewayOrder> {
+  async reconcile(providerOrderId: string): Promise<GatewayOrder> {
     return mapErrors(async () => toGatewayOrder(await this.#client.getOrder(providerOrderId)));
   }
 
-  async verifyWebhook(headers: Readonly<Record<string, string | string[] | undefined>>, event: unknown): Promise<boolean> {
+  refund(input: RefundInput): Promise<{ providerRefundId: string }> {
+    // The port makes the contract explicit; refunds are not wired into the flow yet.
+    void input;
+    return Promise.reject(new GatewayError('REJECTED', 'REFUND_NOT_IMPLEMENTED'));
+  }
+
+  async verifyWebhook(headers: Readonly<Record<string, string | string[] | undefined>>, rawBody: string): Promise<boolean> {
+    // PayPal verifies against the event as parsed JSON; malformed JSON cannot be a genuine delivery.
+    let event: unknown;
+    try {
+      event = JSON.parse(rawBody);
+    } catch {
+      return false;
+    }
     return this.#client.verifyWebhookSignature(headers, event);
   }
 }
+
+/** Neutral vocabulary <- PayPal's order statuses. APPROVED and VOIDED keep waiting for the buyer or the expiry sweep. */
+const STATUS: Record<string, GatewayOrder['status']> = {
+  CREATED: 'created',
+  SAVED: 'created',
+  PAYER_ACTION_REQUIRED: 'attempted',
+  APPROVED: 'attempted',
+  COMPLETED: 'paid',
+  VOIDED: 'attempted',
+};
 
 function toGatewayOrder(order: OrderSummary): GatewayOrder {
   const completed = order.captures.filter((c) => c.status === 'COMPLETED');
@@ -49,12 +81,13 @@ function toGatewayOrder(order: OrderSummary): GatewayOrder {
   try {
     captured = completed.reduce<Money | undefined>((sum, c) => (sum ? addMoney(sum, c.amount) : c.amount), undefined);
   } catch {
-    // Captures in different currencies cannot be summed; leave it unset so reconciliation does not mark CAPTURED.
+    // Captures in different currencies cannot be summed; leave it unset so reconciliation does not mark paid.
     captured = undefined;
   }
   return {
     providerOrderId: order.id,
-    status: order.status,
+    status: STATUS[order.status] ?? 'created',
+    providerStatus: order.status,
     ...(order.approveUrl === undefined ? {} : { approveUrl: order.approveUrl }),
     ...(captured === undefined ? {} : { capturedAmount: captured }),
     ...(order.captures.some((c) => c.status === 'PENDING') ? { capturePending: true as const } : {}),

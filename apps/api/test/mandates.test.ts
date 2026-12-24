@@ -34,13 +34,16 @@ class FirstCandidateModel implements ProviderAdapter {
 class PendingGateway implements PaymentGateway {
   #n = 0;
   createOrder(): Promise<GatewayOrder> {
-    return Promise.resolve({ providerOrderId: `ORDER${++this.#n}`, status: 'PAYER_ACTION_REQUIRED', approveUrl: 'https://paypal.example/approve' });
+    return Promise.resolve({ providerOrderId: `ORDER${++this.#n}`, status: 'attempted', providerStatus: 'attempted', approveUrl: 'https://checkout.example/approve' });
   }
-  captureOrder(): Promise<GatewayOrder> {
+  captureOrSettle(): Promise<GatewayOrder> {
     return Promise.reject(new Error('not used'));
   }
-  getOrder(id: string): Promise<GatewayOrder> {
-    return Promise.resolve({ providerOrderId: id, status: 'PAYER_ACTION_REQUIRED' });
+  reconcile(id: string): Promise<GatewayOrder> {
+    return Promise.resolve({ providerOrderId: id, status: 'attempted', providerStatus: 'attempted' });
+  }
+  refund(): Promise<{ providerRefundId: string }> {
+    return Promise.reject(new Error('not used'));
   }
   verifyWebhook(): Promise<boolean> {
     return Promise.resolve(false);

@@ -81,26 +81,30 @@ function propose(...selections: [string, number][]): Proposal {
 
 class FakePayments implements PaymentGateway {
   creates: { amount: unknown; idempotencyKey: string; reference: string; description: string }[] = [];
-  captures: { orderId: string; key: string; expected: unknown }[] = [];
-  createResult: GatewayOrder | Error = { providerOrderId: 'PP123', status: 'PAYER_ACTION_REQUIRED', approveUrl: 'https://www.sandbox.paypal.com/checkoutnow?token=PP123' };
-  /** Unset: PayPal captures exactly the expected amount, as the sandbox did in the #9 spike. */
-  captureResult: GatewayOrder | GatewayError | Error | undefined;
-  getResult: GatewayOrder | Error = { providerOrderId: 'PP123', status: 'PAYER_ACTION_REQUIRED' };
+  settles: { providerOrderId: string; key: string; expected: unknown }[] = [];
+  createResult: GatewayOrder | Error = { providerOrderId: 'PP123', status: 'attempted', providerStatus: 'attempted', approveUrl: 'https://checkout.example/pay/PP123' };
+  /** Unset: the provider settles exactly the expected amount. */
+  settleResult: GatewayOrder | GatewayError | Error | undefined;
+  getResult: GatewayOrder | Error = { providerOrderId: 'PP123', status: 'attempted', providerStatus: 'attempted' };
   verifyResult: boolean | Error = true;
 
-  createOrder(input: { amount: unknown; idempotencyKey: string; reference: string; description: string }) {
-    this.creates.push(input);
+  createOrder(input: { amount: unknown; idempotencyKey: string; reference: string; description?: string; notes?: unknown }) {
+    this.creates.push(input as { amount: unknown; idempotencyKey: string; reference: string; description: string });
     return this.createResult instanceof Error ? Promise.reject(this.createResult) : Promise.resolve(this.createResult);
   }
 
-  captureOrder(orderId: string, key: string, expected: Money) {
-    this.captures.push({ orderId, key, expected });
-    const result = this.captureResult ?? { providerOrderId: 'PP123', status: 'COMPLETED', capturedAmount: expected };
+  captureOrSettle(input: { providerOrderId: string; idempotencyKey: string; expected: Money }) {
+    this.settles.push({ providerOrderId: input.providerOrderId, key: input.idempotencyKey, expected: input.expected });
+    const result = this.settleResult ?? { providerOrderId: 'PP123', status: 'paid', providerStatus: 'paid', capturedAmount: input.expected };
     return result instanceof Error ? Promise.reject(result) : Promise.resolve(result);
   }
 
-  getOrder() {
+  reconcile() {
     return this.getResult instanceof Error ? Promise.reject(this.getResult) : Promise.resolve(this.getResult);
+  }
+
+  refund(): Promise<{ providerRefundId: string }> {
+    return Promise.reject(new Error('refunds are a provider stub'));
   }
 
   verifyWebhook() {
@@ -153,7 +157,7 @@ async function count(sql: string, params: unknown[] = []): Promise<number> {
 }
 
 describe('purchase flow', () => {
-  it('ALLOW: prices in code, reserves budget and creates a PayPal order for the buyer to approve', async () => {
+  it('ALLOW: prices in code, reserves budget and creates a provider order for the buyer to pay', async () => {
     const mandateId = await newMandate();
     const { svc, payments } = service();
     const { view, created } = await submit(svc, mandateId);
@@ -162,13 +166,13 @@ describe('purchase flow', () => {
     expect(view.status).toBe('PAYMENT_PENDING');
     expect(view.cart).toMatchObject({ currency: 'USD', totalMinor: 1000, items: [{ quantity: 2, unitPriceMinor: 500, lineTotalMinor: 1000 }] });
     expect(view.decision?.outcome).toBe('ALLOW');
-    expect(view.order).toMatchObject({ state: 'PAYMENT_PENDING', providerStatus: 'PAYER_ACTION_REQUIRED', approveUrl: expect.stringMatching(/^https:\/\//) as unknown });
+    expect(view.order).toMatchObject({ state: 'PAYMENT_PENDING', providerStatus: 'attempted', approveUrl: expect.stringMatching(/^https:\/\//) as unknown });
 
     expect(payments.creates).toHaveLength(1);
     const call = payments.creates[0];
     expect(call?.amount).toEqual({ amountMinor: 1000, currency: 'USD' });
     expect(call?.idempotencyKey).toMatch(/^pay-[0-9a-f-]{36}$/);
-    // Retailer text never reaches PayPal.
+    // Retailer text never reaches the payment provider.
     expect(call?.description).toBe(`Mandate purchase ${view.id}`);
 
     expect(await count("SELECT count(*) AS n FROM budget_reservation WHERE mandate_id = $1 AND state = 'HELD'", [mandateId])).toBe(1);
@@ -369,7 +373,7 @@ describe('replay (answered from the database, before any LLM gate)', () => {
   });
 });
 
-describe('capture', () => {
+describe('settle', () => {
   async function pending(payments = new FakePayments()) {
     const mandateId = await newMandate();
     const { svc } = service({}, payments);
@@ -377,61 +381,61 @@ describe('capture', () => {
     return { svc, payments, view, mandateId };
   }
 
-  it('captures, commits the reservation and hides the approve link afterwards', async () => {
+  it('settles, commits the reservation and hides the approve link afterwards', async () => {
     const { svc, payments, view, mandateId } = await pending();
-    const captured = await svc.capture(view.id);
-    expect(captured).toMatchObject({ status: 'CAPTURED', order: { state: 'CAPTURED', providerStatus: 'COMPLETED' } });
-    expect(captured.order?.approveUrl).toBeUndefined();
-    expect(payments.captures[0]).toMatchObject({ orderId: 'PP123', key: `cap-${view.order?.id}`, expected: { amountMinor: 1000, currency: 'USD' } });
+    const settled = await svc.settle(view.id);
+    expect(settled).toMatchObject({ status: 'CAPTURED', order: { state: 'CAPTURED', providerStatus: 'paid' } });
+    expect(settled.order?.approveUrl).toBeUndefined();
+    expect(payments.settles[0]).toMatchObject({ providerOrderId: 'PP123', key: `settle-${view.order?.id}`, expected: { amountMinor: 1000, currency: 'USD' } });
     expect(await count("SELECT count(*) AS n FROM budget_reservation WHERE mandate_id = $1 AND state = 'COMMITTED'", [mandateId])).toBe(1);
-    await expect(svc.capture(view.id)).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await expect(svc.settle(view.id)).rejects.toMatchObject({ code: 'INVALID_STATE' });
   });
 
-  it('keeps the order open while PayPal still waits for the buyer', async () => {
+  it('keeps the order open while the provider still waits for the buyer', async () => {
     const payments = new FakePayments();
     const { svc, view } = await pending(payments);
-    payments.captureResult = { providerOrderId: 'PP123', status: 'APPROVED' };
-    expect(await svc.capture(view.id)).toMatchObject({ status: 'PAYMENT_PENDING', order: { providerStatus: 'APPROVED' } });
-    payments.captureResult = new GatewayError('REJECTED', 'PAYPAL_UNPROCESSABLE');
-    await expect(svc.capture(view.id)).rejects.toMatchObject({ code: 'PAYMENT_NOT_CAPTURABLE' });
+    payments.settleResult = { providerOrderId: 'PP123', status: 'attempted', providerStatus: 'attempted' };
+    expect(await svc.settle(view.id)).toMatchObject({ status: 'PAYMENT_PENDING', order: { providerStatus: 'attempted' } });
+    payments.settleResult = new GatewayError('REJECTED', 'PROVIDER_UNPROCESSABLE');
+    await expect(svc.settle(view.id)).rejects.toMatchObject({ code: 'PAYMENT_NOT_CAPTURABLE' });
     expect((await svc.get(view.id)).status).toBe('PAYMENT_PENDING');
   });
 
-  it('keeps a COMPLETED order with a PENDING capture open: the budget stays held until PayPal settles', async () => {
+  it('keeps an order whose capture is still settling open: the budget stays held until the provider settles', async () => {
     const payments = new FakePayments();
     const { svc, view, mandateId } = await pending(payments);
-    payments.captureResult = { providerOrderId: 'PP123', status: 'COMPLETED', capturePending: true };
-    expect(await svc.capture(view.id)).toMatchObject({ status: 'PAYMENT_PENDING', order: { state: 'PAYMENT_PENDING', providerStatus: 'COMPLETED' } });
+    payments.settleResult = { providerOrderId: 'PP123', status: 'paid', providerStatus: 'paid', capturePending: true };
+    expect(await svc.settle(view.id)).toMatchObject({ status: 'PAYMENT_PENDING', order: { state: 'PAYMENT_PENDING', providerStatus: 'paid' } });
     expect(await count("SELECT count(*) AS n FROM budget_reservation WHERE mandate_id = $1 AND state = 'HELD'", [mandateId])).toBe(1);
   });
 
   it('never marks CAPTURED when the settled amount differs from the approved one', async () => {
     const payments = new FakePayments();
     const { svc, view, mandateId } = await pending(payments);
-    payments.captureResult = { providerOrderId: 'PP123', status: 'COMPLETED', capturedAmount: { amountMinor: 999, currency: 'USD' } };
-    expect(await svc.capture(view.id)).toMatchObject({ status: 'UNKNOWN_OUTCOME', order: { state: 'UNKNOWN_OUTCOME' } });
+    payments.settleResult = { providerOrderId: 'PP123', status: 'paid', providerStatus: 'paid', capturedAmount: { amountMinor: 999, currency: 'USD' } };
+    expect(await svc.settle(view.id)).toMatchObject({ status: 'UNKNOWN_OUTCOME', order: { state: 'UNKNOWN_OUTCOME' } });
     expect(await count("SELECT count(*) AS n FROM budget_reservation WHERE mandate_id = $1 AND state = 'HELD'", [mandateId])).toBe(1);
   });
 
-  it('marks UNKNOWN_OUTCOME when the capture times out', async () => {
+  it('marks UNKNOWN_OUTCOME when the settle times out', async () => {
     const payments = new FakePayments();
     const { svc, view } = await pending(payments);
-    payments.captureResult = new GatewayError('UNKNOWN_OUTCOME', 'UNKNOWN_OUTCOME');
-    expect(await svc.capture(view.id)).toMatchObject({ status: 'UNKNOWN_OUTCOME', order: { state: 'UNKNOWN_OUTCOME' } });
+    payments.settleResult = new GatewayError('UNKNOWN_OUTCOME', 'UNKNOWN_OUTCOME');
+    expect(await svc.settle(view.id)).toMatchObject({ status: 'UNKNOWN_OUTCOME', order: { state: 'UNKNOWN_OUTCOME' } });
   });
 
-  it('treats an unclassified capture error as UNKNOWN_OUTCOME: the money may have moved', async () => {
+  it('treats an unclassified settle error as UNKNOWN_OUTCOME: the money may have moved', async () => {
     const payments = new FakePayments();
     const { svc, view } = await pending(payments);
-    payments.captureResult = new Error('socket hang up');
-    expect(await svc.capture(view.id)).toMatchObject({ status: 'UNKNOWN_OUTCOME', order: { state: 'UNKNOWN_OUTCOME' } });
+    payments.settleResult = new Error('socket hang up');
+    expect(await svc.settle(view.id)).toMatchObject({ status: 'UNKNOWN_OUTCOME', order: { state: 'UNKNOWN_OUTCOME' } });
   });
 
   it('refuses an unknown request and one with no order', async () => {
     const { svc } = service();
-    await expect(svc.capture('00000000-0000-4000-8000-0000000000ff')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(svc.settle('00000000-0000-4000-8000-0000000000ff')).rejects.toMatchObject({ code: 'NOT_FOUND' });
     const denied = await submit(service({ proposal: propose(['cand_test000001', 99]) }).svc, await newMandate());
-    await expect(svc.capture(denied.view.id)).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await expect(svc.settle(denied.view.id)).rejects.toMatchObject({ code: 'INVALID_STATE' });
   });
 });
 
@@ -580,7 +584,7 @@ describe('sweepExpired', () => {
     for (const id of [mandateId, orderMandateId]) {
       expect(await count("SELECT count(*) AS n FROM budget_reservation WHERE mandate_id = $1 AND state = 'HELD'", [id])).toBe(0);
     }
-    await expect(later.capture(orderReq.view.id)).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await expect(later.settle(orderReq.view.id)).rejects.toMatchObject({ code: 'INVALID_STATE' });
     expect(await later.sweepExpired()).toBe(0);
   });
 });
@@ -601,20 +605,20 @@ describe('reconcile', () => {
     const { svc, view } = await allowed(payments);
     expect(view.status).toBe('UNKNOWN_OUTCOME');
 
-    payments.createResult = { providerOrderId: 'PP123', status: 'PAYER_ACTION_REQUIRED', approveUrl: 'https://www.sandbox.paypal.com/checkoutnow?token=PP123' };
+    payments.createResult = { providerOrderId: 'PP123', status: 'attempted', providerStatus: 'attempted', approveUrl: 'https://checkout.example/pay/PP123' };
     const settled = await svc.reconcile(view.id);
     expect(settled).toMatchObject({ status: 'PAYMENT_PENDING', order: { state: 'PAYMENT_PENDING', approveUrl: expect.stringMatching(/^https:/) as unknown } });
     expect(payments.creates).toHaveLength(2);
     expect(payments.creates[1]?.idempotencyKey).toBe(payments.creates[0]?.idempotencyKey);
   });
 
-  it('settles an unknown capture as CAPTURED when PayPal reports the exact amount captured', async () => {
+  it('settles an unknown settle as CAPTURED when the provider reports the exact amount captured', async () => {
     const payments = new FakePayments();
     const { svc, view, mandateId } = await allowed(payments);
-    payments.captureResult = new GatewayError('UNKNOWN_OUTCOME', 'UNKNOWN_OUTCOME');
-    expect((await svc.capture(view.id)).status).toBe('UNKNOWN_OUTCOME');
+    payments.settleResult = new GatewayError('UNKNOWN_OUTCOME', 'UNKNOWN_OUTCOME');
+    expect((await svc.settle(view.id)).status).toBe('UNKNOWN_OUTCOME');
 
-    payments.getResult = { providerOrderId: 'PP123', status: 'COMPLETED', capturedAmount: { amountMinor: 1000, currency: 'USD' } };
+    payments.getResult = { providerOrderId: 'PP123', status: 'paid', providerStatus: 'paid', capturedAmount: { amountMinor: 1000, currency: 'USD' } };
     expect(await svc.reconcile(view.id)).toMatchObject({ status: 'CAPTURED', order: { state: 'CAPTURED' } });
     expect(await reservation(mandateId)).toBe('COMMITTED');
   });
@@ -622,58 +626,34 @@ describe('reconcile', () => {
   it('never settles a capture for a different amount: it stays UNKNOWN_OUTCOME for a human', async () => {
     const payments = new FakePayments();
     const { svc, view, mandateId } = await allowed(payments);
-    payments.getResult = { providerOrderId: 'PP123', status: 'COMPLETED', capturedAmount: { amountMinor: 999, currency: 'USD' } };
+    payments.getResult = { providerOrderId: 'PP123', status: 'paid', providerStatus: 'paid', capturedAmount: { amountMinor: 999, currency: 'USD' } };
     expect(await svc.reconcile(view.id)).toMatchObject({ status: 'UNKNOWN_OUTCOME', order: { state: 'UNKNOWN_OUTCOME' } });
     expect(await reservation(mandateId)).toBe('HELD');
     expect(await count("SELECT count(*) AS n FROM audit_log WHERE subject_id = $1 AND action = 'payment.amount_mismatch'", [view.id])).toBe(1);
   });
 
-  it('treats a COMPLETED order whose capture is still PENDING as pending, not as an amount mismatch', async () => {
+  it('treats an order whose capture is still settling as pending, not as an amount mismatch', async () => {
     const payments = new FakePayments();
     const { svc, view, mandateId } = await allowed(payments);
-    payments.getResult = { providerOrderId: 'PP123', status: 'COMPLETED', capturePending: true };
-    expect(await svc.reconcile(view.id)).toMatchObject({ status: 'PAYMENT_PENDING', order: { state: 'PAYMENT_PENDING', providerStatus: 'COMPLETED' } });
+    payments.getResult = { providerOrderId: 'PP123', status: 'paid', providerStatus: 'paid', capturePending: true };
+    expect(await svc.reconcile(view.id)).toMatchObject({ status: 'PAYMENT_PENDING', order: { state: 'PAYMENT_PENDING', providerStatus: 'paid' } });
     expect(await reservation(mandateId)).toBe('HELD');
     expect(await count("SELECT count(*) AS n FROM audit_log WHERE subject_id = $1 AND action = 'payment.amount_mismatch'", [view.id])).toBe(0);
-    expect(payments.captures).toHaveLength(0);
+    expect(payments.settles).toHaveLength(0);
   });
 
-  it('fails a VOIDED order and releases the budget', async () => {
-    const payments = new FakePayments();
-    const { svc, view, mandateId } = await allowed(payments);
-    payments.getResult = { providerOrderId: 'PP123', status: 'VOIDED' };
-    expect(await svc.reconcile(view.id)).toMatchObject({ status: 'FAILED', failureCode: 'PAYPAL_VOIDED' });
-    expect(await reservation(mandateId)).toBe('RELEASED');
-  });
-
-  it('captures once the buyer has APPROVED on PayPal', async () => {
+  it('changes nothing when the provider cannot be asked, or the buyer has not paid yet', async () => {
     const payments = new FakePayments();
     const { svc, view } = await allowed(payments);
-    payments.getResult = { providerOrderId: 'PP123', status: 'APPROVED' };
-    expect((await svc.reconcile(view.id)).status).toBe('CAPTURED');
-    expect(payments.captures).toHaveLength(1);
-  });
-
-  it('leaves an APPROVED order pending when PayPal refuses the capture', async () => {
-    const payments = new FakePayments();
-    const { svc, view } = await allowed(payments);
-    payments.getResult = { providerOrderId: 'PP123', status: 'APPROVED' };
-    payments.captureResult = new GatewayError('REJECTED', 'PAYPAL_UNPROCESSABLE');
+    payments.getResult = new GatewayError('REJECTED', 'PROVIDER_UNAVAILABLE');
     expect((await svc.reconcile(view.id)).status).toBe('PAYMENT_PENDING');
-  });
-
-  it('changes nothing when PayPal cannot be asked, or the buyer has not paid yet', async () => {
-    const payments = new FakePayments();
-    const { svc, view } = await allowed(payments);
-    payments.getResult = new GatewayError('REJECTED', 'PAYPAL_UNAVAILABLE');
-    expect((await svc.reconcile(view.id)).status).toBe('PAYMENT_PENDING');
-    payments.getResult = { providerOrderId: 'PP123', status: 'PAYER_ACTION_REQUIRED' };
-    expect(await svc.reconcile(view.id)).toMatchObject({ status: 'PAYMENT_PENDING', order: { providerStatus: 'PAYER_ACTION_REQUIRED' } });
+    payments.getResult = { providerOrderId: 'PP123', status: 'attempted', providerStatus: 'attempted' };
+    expect(await svc.reconcile(view.id)).toMatchObject({ status: 'PAYMENT_PENDING', order: { providerStatus: 'attempted' } });
   });
 
   it('is a no-op on a settled order and refuses unknown requests', async () => {
     const { svc, view } = await allowed();
-    await svc.capture(view.id);
+    await svc.settle(view.id);
     expect((await svc.reconcile(view.id)).status).toBe('CAPTURED');
     await expect(svc.reconcile('00000000-0000-4000-8000-0000000000ff')).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
@@ -682,14 +662,15 @@ describe('reconcile', () => {
     const payments = new FakePayments();
     payments.createResult = new GatewayError('UNKNOWN_OUTCOME', 'UNKNOWN_OUTCOME');
     const { svc } = await allowed(payments);
-    payments.createResult = { providerOrderId: 'PP123', status: 'PAYER_ACTION_REQUIRED' };
+    payments.createResult = { providerOrderId: 'PP123', status: 'attempted', providerStatus: 'attempted' };
     expect(await svc.reconcileUnknown()).toBeGreaterThanOrEqual(1);
     expect(await count("SELECT count(*) AS n FROM payment_order WHERE state = 'UNKNOWN_OUTCOME' AND provider_order_id IS NULL")).toBe(0);
   });
 });
 
 describe('PayPal webhooks', () => {
-  const approvedEvent = (id: string, orderId = 'PP123') => ({ id, event_type: 'CHECKOUT.ORDER.APPROVED', resource: { id: orderId, status: 'APPROVED' } });
+  const approvedEvent = (id: string, orderId = 'PP123') =>
+    JSON.stringify({ id, event_type: 'CHECKOUT.ORDER.APPROVED', resource: { id: orderId, status: 'APPROVED' } });
 
   async function setup(verify: boolean | Error = true) {
     const payments = new FakePayments();
@@ -697,15 +678,15 @@ describe('PayPal webhooks', () => {
     const mandateId = await newMandate();
     const { svc } = service({}, payments);
     const { view } = await submit(svc, mandateId);
-    // Each test gets its own PayPal order id so webhooks from other tests never match.
+    // Each test gets its own provider order id so webhooks from other tests never match.
     const providerOrderId = `PPW${next()}`;
     await db.query('UPDATE payment_order SET provider_order_id = $2 WHERE purchase_request_id = $1', [view.id, providerOrderId]);
-    payments.getResult = { providerOrderId, status: 'APPROVED' };
+    payments.getResult = { providerOrderId, status: 'paid', providerStatus: 'paid', capturedAmount: { amountMinor: 1000, currency: 'USD' } };
     const handler = new PaypalWebhookHandler({ db, payments, purchases: svc });
     return { handler, svc, view, payments, providerOrderId };
   }
 
-  it('verifies, stores and reconciles: an APPROVED event leads to a capture checked against PayPal', async () => {
+  it('verifies, stores and reconciles: the provider record, checked by reconcile(), settles the order', async () => {
     const { handler, svc, view, providerOrderId } = await setup();
     const eventId = `WH-${next()}`;
     expect(await handler.handle({}, approvedEvent(eventId, providerOrderId))).toEqual({ status: 200, result: 'processed' });
@@ -718,11 +699,11 @@ describe('PayPal webhooks', () => {
   });
 
   it('dedupes a redelivery by event id', async () => {
-    const { handler, providerOrderId, payments } = await setup();
+    const { handler, providerOrderId, svc, view } = await setup();
     const eventId = `WH-${next()}`;
     await handler.handle({}, approvedEvent(eventId, providerOrderId));
     expect(await handler.handle({}, approvedEvent(eventId, providerOrderId))).toEqual({ status: 200, result: 'duplicate' });
-    expect(payments.captures).toHaveLength(1);
+    expect((await svc.get(view.id)).status).toBe('CAPTURED');
   });
 
   it('stores an unverified event for forensics and never acts on it', async () => {
@@ -730,7 +711,7 @@ describe('PayPal webhooks', () => {
     const eventId = `WH-${next()}`;
     expect(await handler.handle({}, approvedEvent(eventId, providerOrderId))).toEqual({ status: 401, result: 'unverified' });
     expect((await svc.get(view.id)).status).toBe('PAYMENT_PENDING');
-    expect(payments.captures).toEqual([]);
+    expect(payments.settles).toEqual([]);
     const stored = await db.query<{ processing_state: string; signature_verified: boolean }>(
       'SELECT processing_state, signature_verified FROM webhook_event WHERE provider_event_id = $1',
       [eventId],
@@ -741,8 +722,8 @@ describe('PayPal webhooks', () => {
     expect(await handler.handle({}, approvedEvent(eventId, providerOrderId))).toEqual({ status: 200, result: 'duplicate' });
   });
 
-  it('answers 503 when PayPal cannot verify, so PayPal redelivers', async () => {
-    const { handler, providerOrderId } = await setup(new Error('paypal down'));
+  it('answers 503 when the provider cannot verify, so it redelivers', async () => {
+    const { handler, providerOrderId } = await setup(new Error('provider down'));
     expect(await handler.handle({}, approvedEvent(`WH-${next()}`, providerOrderId))).toEqual({ status: 503, result: 'verification_unavailable' });
   });
 
@@ -751,7 +732,7 @@ describe('PayPal webhooks', () => {
     const eventId = `WH-${next()}`;
     vi.spyOn(svc, 'reconcile').mockRejectedValueOnce(new Error('transient'));
     expect(await handler.handle({}, approvedEvent(eventId, providerOrderId))).toEqual({ status: 503, result: 'processing_failed' });
-    // PayPal redelivers the same event id; this time it is processed.
+    // The provider redelivers the same event id; this time it is processed.
     expect(await handler.handle({}, approvedEvent(eventId, providerOrderId))).toEqual({ status: 200, result: 'processed' });
     expect((await svc.get(view.id)).status).toBe('CAPTURED');
   });
@@ -761,12 +742,13 @@ describe('PayPal webhooks', () => {
     ['an event type we do not handle', { id: 'WH-other-type', event_type: 'BILLING.PLAN.CREATED', resource: { id: 'P-1' } }],
   ])('ignores %s', async (_label, event) => {
     const { handler } = await setup();
-    expect(await handler.handle({}, { ...event, id: `${event.id}-${next()}` })).toEqual({ status: 200, result: 'ignored' });
+    expect(await handler.handle({}, JSON.stringify({ ...event, id: `${event.id}-${next()}` }))).toEqual({ status: 200, result: 'ignored' });
   });
 
   it('rejects a malformed event', async () => {
     const { handler } = await setup();
-    expect(await handler.handle({}, { event_type: 'X' })).toEqual({ status: 400, result: 'malformed' });
+    expect(await handler.handle({}, JSON.stringify({ event_type: 'X' }))).toEqual({ status: 400, result: 'malformed' });
+    expect(await handler.handle({}, 'not json')).toEqual({ status: 400, result: 'malformed' });
   });
 
   it('finds the order id on capture events', () => {
@@ -779,9 +761,9 @@ describe('PayPal webhooks', () => {
     const { handler, providerOrderId, svc } = await setup();
     const app = await buildApp({ config: { logLevel: 'silent' }, logger: false, purchases: svc, paypalWebhooks: handler });
     try {
-      const ok = await app.inject({ method: 'POST', url: '/webhooks/paypal', payload: approvedEvent(`WH-${next()}`, providerOrderId) });
+      const ok = await app.inject({ method: 'POST', url: '/webhooks/paypal', headers: { 'content-type': 'application/json' }, payload: approvedEvent(`WH-${next()}`, providerOrderId) });
       expect(ok.json()).toEqual({ result: 'processed' });
-      const bad = await app.inject({ method: 'POST', url: '/webhooks/paypal', payload: { nope: true } });
+      const bad = await app.inject({ method: 'POST', url: '/webhooks/paypal', headers: { 'content-type': 'application/json' }, payload: JSON.stringify({ nope: true }) });
       expect(bad.statusCode).toBe(400);
     } finally {
       await app.close();
@@ -878,16 +860,16 @@ describe('purchase routes', () => {
 });
 
 describe('kill switch (PURCHASES_ENABLED=false) at the PurchaseService choke point (#62)', () => {
-  /** A PayPal adapter that fails the test if any money-moving call reaches it. Reads still answer. */
+  /** A payment adapter that fails the test if any money-moving call reaches the provider. Reads still answer. */
   class MoneyTripwire extends FakePayments {
     moneyCalls = 0;
     override createOrder(): Promise<GatewayOrder> {
       this.moneyCalls += 1;
-      throw new Error('createOrder reached PayPal with the kill switch off');
+      throw new Error('createOrder reached the provider with the kill switch off');
     }
-    override captureOrder(): Promise<GatewayOrder> {
+    override captureOrSettle(): Promise<GatewayOrder> {
       this.moneyCalls += 1;
-      throw new Error('captureOrder reached PayPal with the kill switch off');
+      throw new Error('captureOrSettle reached the provider with the kill switch off');
     }
   }
 
@@ -897,17 +879,14 @@ describe('kill switch (PURCHASES_ENABLED=false) at the PurchaseService choke poi
     const { svc: on } = service();
     const { view } = await submit(on, mandateId);
     const tripwire = new MoneyTripwire();
-    tripwire.getResult = { providerOrderId: 'PP123', status: 'APPROVED' };
+    tripwire.getResult = { providerOrderId: 'PP123', status: 'attempted', providerStatus: 'attempted' };
     const { svc: off } = service({ paymentsEnabled: false }, tripwire);
     return { view, off, tripwire, mandateId };
   }
 
   const orderOf = async (requestId: string) =>
     (
-      await db.query<{ state: string; capture_deferred_at: Date | null }>(
-        'SELECT state, capture_deferred_at FROM payment_order WHERE purchase_request_id = $1',
-        [requestId],
-      )
+      await db.query<{ state: string }>('SELECT state FROM payment_order WHERE purchase_request_id = $1', [requestId])
     ).rows[0];
   const reservationOf = async (requestId: string) =>
     (
@@ -916,11 +895,6 @@ describe('kill switch (PURCHASES_ENABLED=false) at the PurchaseService choke poi
         [requestId],
       )
     ).rows[0]?.state;
-  const deferredEvents = (requestId: string) =>
-    count(
-      "SELECT count(*) AS n FROM order_event oe JOIN payment_order o ON o.id = oe.order_id WHERE o.purchase_request_id = $1 AND oe.event_type = 'capture_deferred'",
-      [requestId],
-    );
 
   it('refuses a new purchase before any LLM call or row is written', async () => {
     const tripwire = new MoneyTripwire();
@@ -944,36 +918,37 @@ describe('kill switch (PURCHASES_ENABLED=false) at the PurchaseService choke poi
     expect(await off.submit(input)).toEqual({ view: first.view, created: false });
   });
 
-  it('refuses capture and leaves the order untouched', async () => {
+  it('refuses settle and leaves the order untouched', async () => {
     const { view, off, tripwire } = await pendingOrder();
-    await expect(off.capture(view.id)).rejects.toMatchObject({ code: 'PURCHASES_DISABLED' });
-    expect(await orderOf(view.id)).toMatchObject({ state: 'PAYMENT_PENDING', capture_deferred_at: null });
+    await expect(off.settle(view.id)).rejects.toMatchObject({ code: 'PURCHASES_DISABLED' });
+    expect(await orderOf(view.id)).toMatchObject({ state: 'PAYMENT_PENDING' });
     expect(tripwire.moneyCalls).toBe(0);
   });
 
-  it('defers the capture a webhook or reconcile would start, records it once, and never moves money', async () => {
+  it('records a paid provider order by bookkeeping while off, without moving money', async () => {
+    // Auto-capture providers take the money without any call of ours, so a read-only reconcile is the truth.
     const { view, off, tripwire } = await pendingOrder();
-    expect((await off.reconcile(view.id)).status).toBe('PAYMENT_PENDING');
-    expect((await orderOf(view.id))?.capture_deferred_at).toBeInstanceOf(Date);
-    expect(await deferredEvents(view.id)).toBe(1);
-    // A redelivery or the job finds it again: nothing new is recorded.
+    tripwire.getResult = { providerOrderId: 'PP123', status: 'paid', providerStatus: 'paid', capturedAmount: { amountMinor: 1000, currency: 'USD' } };
+    expect((await off.reconcile(view.id)).status).toBe('CAPTURED');
+    expect(await reservationOf(view.id)).toBe('COMMITTED');
+    // A redelivery or the job finds it again: nothing changes.
     await off.reconcile(view.id);
     await off.reconcileUnknown();
-    expect(await deferredEvents(view.id)).toBe(1);
+    expect((await off.get(view.id)).status).toBe('CAPTURED');
     expect(tripwire.moneyCalls).toBe(0);
   });
 
-  it('answers a verified webhook with 200, records the event, and defers the capture', async () => {
+  it('answers a verified webhook with 200, records the event, and settles a paid order', async () => {
     const { view, off, tripwire } = await pendingOrder();
     const providerOrderId = `PPKS${next()}`;
     await db.query('UPDATE payment_order SET provider_order_id = $2 WHERE purchase_request_id = $1', [view.id, providerOrderId]);
-    tripwire.getResult = { providerOrderId, status: 'APPROVED' };
+    tripwire.getResult = { providerOrderId, status: 'paid', providerStatus: 'paid', capturedAmount: { amountMinor: 1000, currency: 'USD' } };
     const handler = new PaypalWebhookHandler({ db, payments: tripwire, purchases: off });
     const eventId = `WH-KS-${next()}`;
     const event = { id: eventId, event_type: 'CHECKOUT.ORDER.APPROVED', resource: { id: providerOrderId, status: 'APPROVED' } };
-    expect(await handler.handle({}, event)).toEqual({ status: 200, result: 'processed' });
+    expect(await handler.handle({}, JSON.stringify(event))).toEqual({ status: 200, result: 'processed' });
     expect(await count('SELECT count(*) AS n FROM webhook_event WHERE provider_event_id = $1 AND signature_verified', [eventId])).toBe(1);
-    expect((await orderOf(view.id))?.capture_deferred_at).toBeInstanceOf(Date);
+    expect((await off.get(view.id)).status).toBe('CAPTURED');
     expect(tripwire.moneyCalls).toBe(0);
   });
 
@@ -990,31 +965,19 @@ describe('kill switch (PURCHASES_ENABLED=false) at the PurchaseService choke poi
     expect(tripwire.moneyCalls).toBe(0);
   });
 
-  it('back on: the reconcile job captures a deferred order when PayPal still allows it', async () => {
-    const { view, off, tripwire } = await pendingOrder();
-    await off.reconcile(view.id);
-    expect(tripwire.moneyCalls).toBe(0);
+  it('back on: the reconcile job retries the unconfirmed creation with the same key', async () => {
+    const mandateId = await newMandate();
+    const failed = new FakePayments();
+    failed.createResult = new GatewayError('UNKNOWN_OUTCOME', 'UNKNOWN_OUTCOME');
+    const { svc: on, payments: before } = service({}, failed);
+    const { view } = await submit(on, mandateId);
     const payments = new FakePayments();
-    payments.getResult = { providerOrderId: 'PP123', status: 'APPROVED' };
-    const { svc: on } = service({}, payments);
-    await on.reconcileUnknown();
-    expect((await on.get(view.id)).status).toBe('CAPTURED');
-    expect((await orderOf(view.id))?.capture_deferred_at).toBeNull();
-    // The job also settles orders other tests deferred in this shared database: count this order's captures only.
-    expect(payments.captures.filter((c) => c.key === `cap-${view.order?.id ?? ''}`)).toHaveLength(1);
-  });
-
-  it('back on: a deferred order PayPal no longer lets us capture is marked FAILED and its hold released', async () => {
-    const { view, off } = await pendingOrder();
-    await off.reconcile(view.id);
-    const payments = new FakePayments();
-    payments.getResult = { providerOrderId: 'PP123', status: 'APPROVED' };
-    payments.captureResult = new GatewayError('REJECTED', 'PAYPAL_UNPROCESSABLE');
-    const { svc: on } = service({}, payments);
-    await on.reconcileUnknown();
-    expect(await on.get(view.id)).toMatchObject({ status: 'FAILED', failureCode: 'CAPTURE_REFUSED_AFTER_DEFERRAL' });
-    expect(await reservationOf(view.id)).toBe('RELEASED');
-    expect((await orderOf(view.id))?.capture_deferred_at).toBeNull();
+    payments.createResult = { providerOrderId: 'PP123', status: 'attempted', providerStatus: 'attempted' };
+    const { svc: back } = service({}, payments);
+    await back.reconcileUnknown();
+    expect((await back.get(view.id)).status).toBe('PAYMENT_PENDING');
+    const retried = payments.creates.filter((c) => c.idempotencyKey === before.creates[0]?.idempotencyKey);
+    expect(retried).toHaveLength(1);
   });
 
   describe('approvals while off', () => {
@@ -1061,11 +1024,11 @@ describe('kill switch (PURCHASES_ENABLED=false) at the PurchaseService choke poi
     });
   });
 
-  it('routes every PayPal money call through one choke point in PurchaseService', () => {
+  it('routes every provider money call through one choke point in PurchaseService', () => {
     const source = readFileSync(new URL('../src/modules/purchases/service.ts', import.meta.url), 'utf8');
-    // Exactly one createOrder and one captureOrder call site, both on the gateway the choke point returns.
-    expect(source.match(/\.(createOrder|captureOrder)\(/g)).toHaveLength(2);
-    expect(source).not.toMatch(/payments\.(createOrder|captureOrder)\(/);
-    expect(source.match(/gateway\.(createOrder|captureOrder)\(/g)).toHaveLength(2);
+    // Exactly one createOrder and one captureOrSettle call site, both on the gateway the choke point returns.
+    expect(source.match(/\.(createOrder|captureOrSettle)\(/g)).toHaveLength(2);
+    expect(source).not.toMatch(/payments\.(createOrder|captureOrSettle)\(/);
+    expect(source.match(/gateway\.(createOrder|captureOrSettle)\(/g)).toHaveLength(2);
   });
 });

@@ -31,11 +31,12 @@ export type WebhookOutcome =
   | { status: 503; result: 'verification_unavailable' | 'processing_failed' };
 
 /**
- * PayPal webhooks (hard rule 5: dedupe by event id). The order of checks matters:
- * 1. Verify the signature with PayPal. If PayPal cannot be asked, answer 503 so it redelivers later.
- * 2. Insert into webhook_event; the unique (provider, provider_event_id) makes a redelivery a no-op.
- * 3. Unverified events are stored for forensics and never processed.
- * 4. A verified event only triggers reconcile(), which reads the order from PayPal. The event's own
+ * Provider webhooks (hard rule 5: dedupe by event id). The order of checks matters:
+ * 1. Parse the raw body. Malformed JSON is not a delivery any provider will sign, so it is refused.
+ * 2. Verify the signature with the provider. If the provider cannot be asked, answer 503 so it redelivers later.
+ * 3. Insert into webhook_event; the unique (provider, provider_event_id) makes a redelivery a no-op.
+ * 4. Unverified events are stored for forensics and never processed.
+ * 5. A verified event only triggers reconcile(), which reads the order from the provider. The event's own
  *    status or amount is never used to change money state.
  */
 export class PaypalWebhookHandler {
@@ -49,14 +50,20 @@ export class PaypalWebhookHandler {
     this.#purchases = deps.purchases;
   }
 
-  async handle(headers: Readonly<Record<string, string | string[] | undefined>>, body: unknown): Promise<WebhookOutcome> {
+  async handle(headers: Readonly<Record<string, string | string[] | undefined>>, rawBody: string): Promise<WebhookOutcome> {
+    let body: unknown;
+    try {
+      body = JSON.parse(rawBody);
+    } catch {
+      return { status: 400, result: 'malformed' };
+    }
     const parsed = WebhookEventSchema.safeParse(body);
     if (!parsed.success) return { status: 400, result: 'malformed' };
     const event = parsed.data;
 
     let verified: boolean;
     try {
-      verified = await this.#payments.verifyWebhook(headers, body);
+      verified = await this.#payments.verifyWebhook(headers, rawBody);
     } catch {
       return { status: 503, result: 'verification_unavailable' };
     }
@@ -108,8 +115,11 @@ export class PaypalWebhookHandler {
 
 export function paypalWebhookRoutes(handler: PaypalWebhookHandler) {
   return (app: FastifyInstance): void => {
+    // Signature verification needs the exact bytes the provider signed, so this route parses its own
+    // body as a string. The handler parses and schema-validates it itself.
+    app.addContentTypeParser('application/json', { parseAs: 'string' }, (_request, body, done) => done(null, body));
     app.post('/webhooks/paypal', async (request, reply) => {
-      const outcome = await handler.handle(request.headers, request.body);
+      const outcome = await handler.handle(request.headers, typeof request.body === 'string' ? request.body : '');
       if (outcome.status !== 200) request.log.warn({ result: outcome.result }, 'paypal webhook not processed');
       return reply.status(outcome.status).send({ result: outcome.result });
     });

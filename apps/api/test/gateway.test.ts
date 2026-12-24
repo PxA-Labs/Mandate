@@ -30,7 +30,7 @@ function gateway(result: OrderSummary | Error) {
 }
 
 describe('PaypalGateway', () => {
-  it('reads an order and sums only COMPLETED captures', async () => {
+  it('translates a completed PayPal order into the neutral vocabulary', async () => {
     const { gw, calls } = gateway({
       id: 'PP1',
       status: 'COMPLETED',
@@ -40,8 +40,22 @@ describe('PaypalGateway', () => {
         { id: 'C3', status: 'DECLINED', amount: { amountMinor: 999, currency: 'USD' } },
       ],
     });
-    expect(await gw.getOrder('PP1')).toEqual({ providerOrderId: 'PP1', status: 'COMPLETED', capturedAmount: amount });
+    expect(await gw.reconcile('PP1')).toEqual({
+      providerOrderId: 'PP1',
+      status: 'paid',
+      providerStatus: 'COMPLETED',
+      capturedAmount: amount,
+    });
     expect(calls[0]).toBe('PP1');
+  });
+
+  it('maps the order statuses a provider may report while waiting for the buyer', async () => {
+    const created = await gateway({ id: 'PP1', status: 'CREATED', captures: [] }).gw.reconcile('PP1');
+    const action = await gateway({ id: 'PP1', status: 'PAYER_ACTION_REQUIRED', captures: [] }).gw.reconcile('PP1');
+    const approved = await gateway({ id: 'PP1', status: 'APPROVED', captures: [] }).gw.reconcile('PP1');
+    expect(created.status).toBe('created');
+    expect(action.status).toBe('attempted');
+    expect(approved.status).toBe('attempted');
   });
 
   it('leaves capturedAmount unset when captures are in mixed currencies', async () => {
@@ -53,36 +67,55 @@ describe('PaypalGateway', () => {
         { id: 'C2', status: 'COMPLETED', amount: { amountMinor: 400, currency: 'EUR' } },
       ],
     });
-    expect((await gw.getOrder('PP1')).capturedAmount).toBeUndefined();
+    expect((await gw.reconcile('PP1')).capturedAmount).toBeUndefined();
   });
 
-  it('delegates webhook verification to the client', async () => {
+  it('delegates webhook verification, parsing the raw body for the client', async () => {
     const { gw, calls } = gateway({ id: 'PP1', status: 'COMPLETED', captures: [] });
-    expect(await gw.verifyWebhook({ a: 'b' }, { id: 'WH-1' })).toBe(true);
+    expect(await gw.verifyWebhook({ a: 'b' }, '{"id":"WH-1"}')).toBe(true);
     expect(calls[0]).toEqual([{ a: 'b' }, { id: 'WH-1' }]);
+    expect(await gw.verifyWebhook({ a: 'b' }, 'not json')).toBe(false);
   });
 
-
-  it('creates buyer-approval orders and maps the summary', async () => {
+  it('creates buyer-approval orders, passing the notes through, and maps the summary', async () => {
     const { gw, calls } = gateway({ id: 'PP1', status: 'PAYER_ACTION_REQUIRED', approveUrl: 'https://paypal.example/a', captures: [] });
-    const result = await gw.createOrder({ amount, idempotencyKey: 'pay-123456789', reference: 'ref', description: 'd' });
-    expect(result).toEqual({ providerOrderId: 'PP1', status: 'PAYER_ACTION_REQUIRED', approveUrl: 'https://paypal.example/a' });
-    expect(calls[0]).toMatchObject({ paymentSource: { kind: 'buyer-approval' } });
+    const notes = { requestId: 'r1', quoteId: 'q1', policyDecisionId: 'd1' };
+    const result = await gw.createOrder({ amount, idempotencyKey: 'pay-123456789', reference: 'ref', description: 'd', notes });
+    expect(result).toEqual({ providerOrderId: 'PP1', status: 'attempted', providerStatus: 'PAYER_ACTION_REQUIRED', approveUrl: 'https://paypal.example/a' });
+    expect(calls[0]).toMatchObject({ paymentSource: { kind: 'buyer-approval' }, notes });
   });
 
-  it('captures and omits a missing approve link', async () => {
+  it('settles through the client capture and omits a missing approve link', async () => {
     const { gw, calls } = gateway({ id: 'PP1', status: 'COMPLETED', captures: [] });
-    expect(await gw.captureOrder('PP1', 'cap-123456789', amount)).toEqual({ providerOrderId: 'PP1', status: 'COMPLETED' });
-    expect(calls[0]).toEqual(['PP1', 'cap-123456789', amount]);
+    expect(await gw.captureOrSettle({ providerOrderId: 'PP1', idempotencyKey: 'settle-123456789', expected: amount })).toEqual({
+      providerOrderId: 'PP1',
+      status: 'paid',
+      providerStatus: 'COMPLETED',
+    });
+    expect(calls[0]).toEqual(['PP1', 'settle-123456789', amount]);
   });
 
-  it('flags a PENDING capture: PayPal holds the money but has not settled it', async () => {
+  it('is a typed stub: refunds are refused until they are wired into the flow', async () => {
+    const { gw } = gateway({ id: 'PP1', status: 'COMPLETED', captures: [] });
+    const failure = await gw
+      .refund({ providerOrderId: 'PP1', providerPaymentId: 'C1', amount, idempotencyKey: 'ref-123456789' })
+      .catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(GatewayError);
+    expect(failure).toMatchObject({ kind: 'REJECTED', code: 'REFUND_NOT_IMPLEMENTED' });
+  });
+
+  it('flags a PENDING capture: the provider holds the money but has not settled it', async () => {
     const { gw } = gateway({
       id: 'PP1',
       status: 'COMPLETED',
       captures: [{ id: 'C1', status: 'PENDING', amount }],
     });
-    expect(await gw.captureOrder('PP1', 'cap-123456789', amount)).toEqual({ providerOrderId: 'PP1', status: 'COMPLETED', capturePending: true });
+    expect(await gw.captureOrSettle({ providerOrderId: 'PP1', idempotencyKey: 'settle-123456789', expected: amount })).toEqual({
+      providerOrderId: 'PP1',
+      status: 'paid',
+      providerStatus: 'COMPLETED',
+      capturePending: true,
+    });
   });
 
   it.each([
@@ -93,7 +126,7 @@ describe('PaypalGateway', () => {
     [new Error('socket hang up'), 'UNKNOWN_OUTCOME', 'UNCLASSIFIED'],
   ])('classifies %s', async (error, kind, code) => {
     const { gw } = gateway(error);
-    const failure = await gw.captureOrder('PP1', 'cap-123456789', amount).catch((e: unknown) => e);
+    const failure = await gw.captureOrSettle({ providerOrderId: 'PP1', idempotencyKey: 'settle-123456789', expected: amount }).catch((e: unknown) => e);
     expect(failure).toBeInstanceOf(GatewayError);
     expect(failure).toMatchObject({ kind, code });
   });

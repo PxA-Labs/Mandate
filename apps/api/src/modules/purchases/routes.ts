@@ -116,7 +116,7 @@ export function purchaseRoutes(service: PurchaseService, guard: PurchaseGuard) {
       if (off) return off;
       const { purchaseId } = parseRequest(PurchaseParamsSchema, request.params);
       try {
-        return await reply.send(await service.capture(purchaseId));
+        return await reply.send(await service.settle(purchaseId));
       } catch (error) {
         return sendPurchaseError(error, request, reply);
       }

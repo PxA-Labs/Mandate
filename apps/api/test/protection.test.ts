@@ -47,7 +47,7 @@ function stubPurchases() {
     get: () => Promise.resolve({ id: 'p-1', mandateId: MANDATE, status: 'QUOTED' }),
     previewApproval: () => Promise.reject(new PurchaseError('APPROVAL_NOT_FOUND')),
     decideApproval: () => Promise.reject(new PurchaseError('APPROVAL_NOT_FOUND')),
-    capture: () => Promise.reject(new PurchaseError('INVALID_STATE')),
+    settle: () => Promise.reject(new PurchaseError('INVALID_STATE')),
   } as unknown as PurchaseService;
   return { service, finishAll: () => pending.splice(0).forEach((resolve) => resolve()), submitted: () => submitted };
 }

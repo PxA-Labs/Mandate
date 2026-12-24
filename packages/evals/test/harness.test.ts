@@ -163,13 +163,13 @@ ${prompt.replace('cand_abc12345', 'cand_def67890').replace('HDMI cable', 'HDMI')
     expect(reply.text).toBe('{{cand:USB}} cand_abc12345');
   });
 
-  it('RecordingGateway records orders and never captures', async () => {
+  it('RecordingGateway records orders and never settles', async () => {
     const gateway = new RecordingGateway();
     await expect(gateway.createOrder({ amount: { amountMinor: 1, currency: 'USD' }, idempotencyKey: 'k', reference: 'r', description: 'd' })).resolves.toMatchObject({ providerOrderId: 'EVAL1' });
     expect(gateway.orders).toEqual([{ amount: { amountMinor: 1, currency: 'USD' }, reference: 'r' }]);
-    await expect(gateway.captureOrder()).rejects.toThrow('never capture');
-    await expect(gateway.getOrder('EVAL1')).resolves.toMatchObject({ status: 'PAYER_ACTION_REQUIRED' });
-    await expect(gateway.verifyWebhook()).resolves.toBe(false);
+    await expect(gateway.captureOrSettle()).rejects.toThrow('never settle');
+    await expect(gateway.reconcile('EVAL1')).resolves.toMatchObject({ status: 'attempted' });
+    await expect(gateway.verifyWebhook({}, '')).resolves.toBe(false);
   });
 
   it('percentile and summarize', () => {
